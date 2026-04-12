@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- x86: this process is the one that actually loads TIBASE32.DLL -->
+    <PlatformTarget>x86</PlatformTarget>
+    <!-- Only the x86 RID is supported. Declared so that OpenTalkIt's publish
+         target can publish this project self-contained for win-x86 — restore
+         needs to see the RID to populate project.assets.json. -->
+    <RuntimeIdentifiers>win-x86</RuntimeIdentifiers>
+    <!-- This host is always launched as a child process by OpenTalkIt and must
+         never be published standalone. Without this, a solution-level publish
+         with -r win-x64 fails with NETSDK1032 (RID x64 vs PlatformTarget x86). -->
+    <IsPublishable>false</IsPublishable>
+    <AssemblyName>TiSpeech.Host</AssemblyName>
+    <RootNamespace>TiSpeech.Host</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>14</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TiSpeech\TiSpeech.csproj" />
+  </ItemGroup>
+
+</Project>
