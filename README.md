@@ -12,12 +12,14 @@ It is a drop-in replacement for `TiSpeechEngine` (from the TiSpeech library). In
 
 | Requirement | Detail |
 |---|---|
-| Platform | Windows only |
-| Framework | .NET 10, `net10.0-windows` |
+| Speech runtime | Windows only; native macOS/Linux engine reconstruction is unfinished |
+| Framework | .NET 10, `net10.0` (library builds cross-platform) |
 | Host binary | `TiSpeech.Host.exe` must be in an `x86\` subfolder next to your executable |
 | Native DLLs | `TIBASE32.DLL`, `TIENG32.DLL`, etc. must also be in that `x86\` subfolder |
 
-The host binary and native DLLs are copied automatically when building the OpenTalkIt app. For standalone use, build TiSpeech.Host separately (see its README).
+The host binary and native DLLs are copied automatically when building the OpenTalkIt app for Windows. For standalone use, build TiSpeech.Host separately (see its README).
+
+On macOS/Linux, `Open()` currently returns `false` and raises `Error` with an explanation. It does not launch Windows executables, emulate the DLLs, or substitute system voices. The native reconstruction work is in [TiSpeech/native](../TiSpeech/native/).
 
 ## Project Setup
 

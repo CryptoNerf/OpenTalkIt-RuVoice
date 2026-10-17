@@ -8,8 +8,15 @@ namespace TiSpeech;
 /// Drop-in replacement for <see cref="TiSpeechEngine"/> that communicates with
 /// the x86 TiSpeech.Host.exe child process over stdin/stdout.
 /// Allows the consuming application to run as AnyCPU / x64.
+///
+/// Implements <see cref="ITiSpeechBackend"/> so callers can hold this or the
+/// portable <see cref="NativeTiSpeechBackend"/> without knowing which. The
+/// member set was already the interface's shape; only the three diagnostic
+/// members (<see cref="Name"/>, <see cref="Capabilities"/>,
+/// <see cref="UnavailableReason"/>) are new, and they report what this backend
+/// has actually achieved rather than guessing from the host OS.
 /// </summary>
-public sealed class TiSpeechClient : IDisposable
+public sealed class TiSpeechClient : ITiSpeechBackend
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
         { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -31,6 +38,42 @@ public sealed class TiSpeechClient : IDisposable
     public event EventHandler?         SpeakCompleted;
     public event EventHandler<string>? Error;
 
+    // ── ITiSpeechBackend diagnostics ──────────────────────────────────────────
+
+    public string Name => "SoftVoice host (TiSpeech.Host, 32-bit)";
+
+    /// <summary>
+    /// Synthesis once — and only once — the out-of-process host is actually up:
+    /// that host loads the original TIBASE32.DLL, so a successful
+    /// <see cref="Open"/> is real end-to-end speech. Before then, and after a
+    /// failure, this backend can do nothing, and says so.
+    ///
+    /// This deliberately does NOT report
+    /// <see cref="TiEngineCapabilities.TextToPhonemes"/>: the host protocol
+    /// exposes no phoneme-conversion command, so the client cannot convert text
+    /// even on Windows. Phonemes come from <see cref="NativeTiSpeechBackend"/>
+    /// instead, on every platform.
+    /// </summary>
+    public TiEngineCapabilities Capabilities =>
+        IsOpen ? TiEngineCapabilities.Synthesis : TiEngineCapabilities.None;
+
+    /// <summary>
+    /// The last message this backend raised through <see cref="Error"/>, or null
+    /// when it is open and working. Reporting what actually went wrong beats
+    /// guessing from the operating system: the causes (unsupported platform,
+    /// missing TiSpeech.Host.exe, host failed to launch, engine refused to open)
+    /// are all distinct and all already produce their own message below.
+    /// </summary>
+    public string? UnavailableReason => IsOpen ? null : _lastError;
+
+    private string? _lastError;
+
+    private void Fail(string message)
+    {
+        _lastError = message;
+        Error?.Invoke(this, message);
+    }
+
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -40,36 +83,72 @@ public sealed class TiSpeechClient : IDisposable
     /// </summary>
     public bool Open(TiLanguageFlags languages = TiLanguageFlags.English)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (IsOpen) return true;
+
+        // The portable frontend must not try to execute a PE binary on Unix.
+        // Replace this gate only when the reconstructed native synthesizer is ready.
+        if (!OperatingSystem.IsWindows())
+        {
+            Fail("The original TiSpeech engine has not yet been fully ported to macOS/Linux. " +
+                 "The supplied Windows DLLs cannot run natively. Native engine reconstruction is in progress.");
+            return false;
+        }
+
         var x86Dir   = Path.Combine(AppContext.BaseDirectory, "x86");
         var hostPath = Path.Combine(x86Dir, "TiSpeech.Host.exe");
 
         if (!File.Exists(hostPath))
         {
-            Error?.Invoke(this, $"TiSpeech.Host.exe not found at: {hostPath}");
+            Fail($"TiSpeech.Host.exe not found at: {hostPath}");
             return false;
         }
 
-        _host = Process.Start(new ProcessStartInfo(hostPath)
+        _openAck.Reset();
+        _openSuccess = false;
+        try
         {
-            UseShellExecute        = false,
-            RedirectStandardInput  = true,
-            RedirectStandardOutput = true,
-            CreateNoWindow         = true,
-            WorkingDirectory       = x86Dir,   // so TIBASE32.DLL is on the search path
-        })!;
+            _host = Process.Start(new ProcessStartInfo(hostPath)
+            {
+                UseShellExecute        = false,
+                RedirectStandardInput  = true,
+                RedirectStandardOutput = true,
+                CreateNoWindow         = true,
+                WorkingDirectory       = x86Dir,
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Fail($"Unable to start TiSpeech.Host: {ex.Message}");
+            return false;
+        }
 
+        if (_host is null)
+        {
+            Fail("Unable to start TiSpeech.Host.");
+            return false;
+        }
         _stdin = _host.StandardInput;
 
         new Thread(ReadLoop) { IsBackground = true, Name = "TiSpeech.EventReader" }.Start();
 
-        _openAck.Reset();
         Send(new HostCommand("Open", S: x86Dir, U: (uint)languages));
-        if (!_openAck.Wait(TimeSpan.FromSeconds(5)) || !_openSuccess)
+        var acked = _openAck.Wait(TimeSpan.FromSeconds(5));
+        if (!acked || !_openSuccess)
         {
             KillHost();
+            // The host may already have reported a specific SoftVoice error
+            // through the Error event; don't overwrite it with a vaguer one.
+            if (_lastError is null)
+                Fail(acked
+                    ? "TiSpeech.Host started but the SoftVoice engine refused to open. Check that TIBASE32.DLL " +
+                      "and a language DLL (TIENG32.DLL / TISPAN32.DLL) are in the x86 folder next to TiSpeech.Host.exe."
+                    : "TiSpeech.Host did not respond within 5 seconds. It most likely exited on launch — the 32-bit " +
+                      ".NET runtime or the SoftVoice DLLs may be missing next to TiSpeech.Host.exe.");
             return false;
         }
 
+        _lastError = null;
         _isOpen = true;
         return true;
     }
@@ -143,7 +222,7 @@ public sealed class TiSpeechClient : IDisposable
                         SpeakCompleted?.Invoke(this, EventArgs.Empty);
                         break;
                     case "Error":
-                        Error?.Invoke(this, evt.Message ?? "Unknown error");
+                        Fail(evt.Message ?? "Unknown error");
                         break;
                 }
             }
