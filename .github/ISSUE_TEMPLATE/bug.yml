@@ -1,0 +1,31 @@
+name: Ошибка программы
+description: Программа падает, не запускается, не звучит или ведёт себя странно
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Что вы делали и что пошло не так
+    validations:
+      required: true
+  - type: textarea
+    id: text
+    attributes:
+      label: Текст, на котором это случилось
+      description: Если ошибка связана с озвучкой конкретного текста
+  - type: dropdown
+    id: os
+    attributes:
+      label: Система
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия программы и системы
+      placeholder: v1.2.1-ru.1, Windows 11

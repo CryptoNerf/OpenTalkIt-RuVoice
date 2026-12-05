@@ -6,6 +6,20 @@
 
 *English: OpenTalkIt with a Russian voice. Russian text goes through a managed front end (stress, pronunciation, numbers) and is spoken by the same SoftVoice engine and voices as English and Spanish.*
 
+## Скачать
+
+Готовые сборки для Windows, macOS (Apple Silicon) и Linux лежат на странице [последнего релиза](https://github.com/CryptoNerf/OpenTalkIt-RuVoice/releases/latest). Распакуйте архив и запустите программу: устанавливать ничего не нужно. Как открыть неподписанную программу на macOS и Windows, написано в описании релиза и в README.txt внутри архива.
+
+## Послушать
+
+| | Голос и эффект | Текст |
+|---|---|---|
+| [▶ 01](docs/samples/01-privet.wav?raw=true) | Mellow | «Привет! Я ретро-синтезатор речи из девяностых, и теперь я говорю по-русски.» |
+| [▶ 02](docs/samples/02-chisla.wav?raw=true) | Man | «12 апреля 1961 года Гагарин облетел Землю за 108 минут.» |
+| [▶ 03](docs/samples/03-penie.wav?raw=true) | Singing Girl, пение | «Ля-ля-ля! Я пою по-русски, как умею.» |
+| [▶ 04](docs/samples/04-shyopot.wav?raw=true) | Woman, шёпот | «А это шёпот. Тише, мыши, кот на крыше.» |
+| [▶ 05](docs/samples/05-robot.wav?raw=true) | Little Robot | «Внимание! Робот готов к работе.» |
+
 ## Что умеет русская озвучка
 
 - **Ударения** берутся из словаря примерно на 930 000 словоформ (из Викисловаря). В нём есть буква ё и около 20 000 омографов. Ударение в незнакомых словах угадывает модель по окончаниям; на проверке она права в 80% случаев.
@@ -25,7 +39,7 @@
 - Иностранные имена и редкие заимствования иногда получают неверное ударение.
 - Нет римских цифр, сокращений («т. е.», «г.») и слова «полтора».
 
-Нашли неправильное ударение? Откройте issue и укажите слово, фразу и правильный вариант.
+Нашли неправильное ударение? [Сообщите](https://github.com/CryptoNerf/OpenTalkIt-RuVoice/issues/new?template=wrong-stress.yml): слово, фразу и правильный вариант. Исправления попадают в словарь следующей версии.
 
 ## Сборка из исходников
 

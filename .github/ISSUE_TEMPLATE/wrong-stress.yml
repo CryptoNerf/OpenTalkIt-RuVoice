@@ -1,0 +1,41 @@
+name: Неправильное ударение или произношение
+description: Слово прочитано с неверным ударением, ё или звуком
+title: "Ударение: "
+labels: [stress]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо! Такие сообщения напрямую исправляют словарь следующей версии.
+        Ударение обозначайте знаком «+» перед ударной гласной: `з+амок`.
+  - type: input
+    id: word
+    attributes:
+      label: Слово
+      description: Как оно написано в тексте
+      placeholder: замок
+    validations:
+      required: true
+  - type: input
+    id: right
+    attributes:
+      label: Как правильно
+      placeholder: зам+ок
+    validations:
+      required: true
+  - type: input
+    id: heard
+    attributes:
+      label: Как прочитала программа
+      placeholder: з+амок
+  - type: textarea
+    id: phrase
+    attributes:
+      label: Фраза целиком
+      description: Важно для омографов и чисел, где ударение зависит от соседних слов
+      placeholder: Ключ от двери висел на замке.
+  - type: input
+    id: version
+    attributes:
+      label: Версия программы
+      placeholder: v1.2.1-ru.1
