@@ -2053,7 +2053,9 @@ static void render_event(void *ctx, const sv_frame_state *s, uint16_t code, uint
 int sv_narrate_render(sv_engine *e, void (*emit)(void *ctx, const uint8_t *pcm, size_t n),
                       void *ctx)
 {
-    static uint8_t buf[0x2000];
+    /* On the stack, not static: concurrent renders (several plugin instances
+     * in one process) must not share it. emit() copies what it is given. */
+    uint8_t buf[0x2000];
     sv_frame_state *s = &e->render;
     s->flags = e->flags;
     s->sample_rate = e->sample_rate;

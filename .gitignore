@@ -13,3 +13,6 @@ obj/
 
 # Packages from scripts/package.sh
 /dist/
+
+# TalkIt Singer build tree (JUCE is fetched into it)
+/TalkItSinger/build/
