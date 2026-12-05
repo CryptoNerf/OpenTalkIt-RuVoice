@@ -1,0 +1,27 @@
+# Original binaries and build outputs. Extracted C data under data/ is source.
+*.DLL
+*.dll
+build/
+build-*/
+build_*/
+cmake-build-*/
+
+# Ignore ad hoc extraction outside the bundled data directory.
+*lang_data.c
+*base_data.c
+!/data/*.c
+
+# Compiled artifacts are build outputs.
+*.a
+*.so
+*.dylib
+*.o
+*.obj
+
+__pycache__/
+*.pyc
+.DS_Store
+
+# Release builds (tools/build_release.sh)
+build-release/
+dist/
