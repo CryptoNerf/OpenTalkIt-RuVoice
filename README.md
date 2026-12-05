@@ -32,7 +32,7 @@
 Нужны .NET 10 SDK, CMake и компилятор C. Оригинальные DLL Talk It! и Python не нужны.
 
 ```sh
-git clone https://github.com/<ваш-аккаунт>/OpenTalkIt-RuVoice.git
+git clone https://github.com/CryptoNerf/OpenTalkIt-RuVoice.git
 cd OpenTalkIt-RuVoice
 dotnet run --project OpenTalkIt/OpenTalkIt.csproj
 ```
