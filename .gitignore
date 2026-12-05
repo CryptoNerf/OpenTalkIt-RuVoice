@@ -1,0 +1,12 @@
+# Build output
+bin/
+obj/
+.vs/
+*.user
+
+# Local tool state
+.DS_Store
+.idea/workspace.xml
+
+# Raw sources for rebuilding the dictionaries (large; see data-sources/README in TiSpeech.Russian)
+/data-sources/
