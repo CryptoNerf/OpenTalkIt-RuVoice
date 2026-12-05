@@ -790,6 +790,7 @@ public static partial class TiSpeechNative
         if (languages.HasFlag(TiLanguageFlags.English)) names.Add("English");
         if (languages.HasFlag(TiLanguageFlags.Spanish)) names.Add("Spanish");
         if (languages.HasFlag(TiLanguageFlags.German))  names.Add("German");
+        if (languages.HasFlag(TiLanguageFlags.Russian)) names.Add("Russian");
         return names.Count == 0 ? $"0x{(uint)languages:X}" : string.Join(", ", names);
     }
 

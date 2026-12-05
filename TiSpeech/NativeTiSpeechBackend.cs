@@ -18,6 +18,9 @@ internal interface INativePcmSynthesizer
     TiSynthesisResult Render(TiLanguage language, string text, TiVoiceOptions options, TiUserDictionary? dictionary);
     TiSynthesisResult Render(TiLanguage language, string text, TiVoiceOptions options, TiUserDictionary? dictionary,
         TiSpeechEventMask events) => Render(language, text, options, dictionary);
+    /// <summary>Synthesise a SoftVoice phoneme string written by an <see cref="ITiTextFrontEnd"/>.</summary>
+    TiSynthesisResult RenderPhonemes(TiLanguage language, string phonemes, TiVoiceOptions options,
+        TiSpeechEventMask events) => TiSpeechNative.Synthesize(language, phonemes, options, events);
 }
 
 internal sealed class NativePcmSynthesizer : INativePcmSynthesizer
@@ -37,7 +40,8 @@ internal sealed class NativePcmSynthesizer : INativePcmSynthesizer
 }
 
 /// <summary>
-/// Native English and Spanish text-to-speech with asynchronous playback. Each utterance
+/// Native English and Spanish text-to-speech with asynchronous playback, plus
+/// any language an <see cref="ITiTextFrontEnd"/> writes phonemes for. Each utterance
 /// snapshots its voice settings; cancelled work can never start or complete a
 /// replacement utterance. Phoneme previews and PCM export need no audio device.
 /// </summary>
@@ -49,7 +53,7 @@ public sealed class NativeTiSpeechBackend : ITiSpeechBackend, ITiPhonemeProvider
     private readonly Lock _sync = new();
     private readonly SemaphoreSlim _playbackGate = new(1);
     private readonly IPcmPlayer _player;
-    private readonly INativePcmSynthesizer _synthesizer;
+    private readonly FrontEndAwareSynthesizer _synthesizer;
     private TiVoiceOptions _voice = new();
     private TiLanguage _language = TiLanguage.English;
     private bool _open, _disposed, _paused;
@@ -61,11 +65,23 @@ public sealed class NativeTiSpeechBackend : ITiSpeechBackend, ITiPhonemeProvider
 
     public NativeTiSpeechBackend() : this(new SystemPcmPlayer()) { }
     public NativeTiSpeechBackend(IPcmPlayer player) : this(player, new NativePcmSynthesizer()) { }
-    internal NativeTiSpeechBackend(IPcmPlayer player, INativePcmSynthesizer synthesizer)
+
+    /// <summary>
+    /// As <see cref="NativeTiSpeechBackend(IPcmPlayer)"/>, also speaking the
+    /// languages of <paramref name="frontEnds"/> through their carriers' native voices.
+    /// </summary>
+    public NativeTiSpeechBackend(IPcmPlayer player, IEnumerable<ITiTextFrontEnd> frontEnds)
+        : this(player, new NativePcmSynthesizer(), frontEnds) { }
+
+    internal NativeTiSpeechBackend(IPcmPlayer player, INativePcmSynthesizer synthesizer,
+        IEnumerable<ITiTextFrontEnd>? frontEnds = null)
     {
         _player = player;
-        _synthesizer = synthesizer;
+        _synthesizer = new FrontEndAwareSynthesizer(synthesizer, frontEnds);
     }
+
+    /// <summary>The front ends this backend speaks through, besides the native ones.</summary>
+    public IReadOnlyCollection<ITiTextFrontEnd> FrontEnds => _synthesizer.FrontEnds;
 
     public string Name => "native reconstruction";
     public event EventHandler? SpeakStarted;
@@ -84,17 +100,24 @@ public sealed class NativeTiSpeechBackend : ITiSpeechBackend, ITiPhonemeProvider
     }
     public TiEngineCapabilities Capabilities => IsOpen ? _synthesizer.Capabilities
         : _synthesizer.Capabilities & ~TiEngineCapabilities.Synthesis;
-    public TiLanguageFlags SupportedLanguages => TiSpeechNative.Languages;
-    public string? BuildInfo => TiSpeechNative.BuildInfo;
+    public TiLanguageFlags SupportedLanguages => TiSpeechNative.Languages | _synthesizer.FrontEndLanguages;
+
+    /// <summary>Languages <see cref="Speak"/> can voice: native ones plus front ends whose carrier is.</summary>
+    public TiLanguageFlags SynthesisLanguages => _synthesizer.SynthesisLanguages;
+
+    public string? BuildInfo => _synthesizer.FrontEnds.Count == 0 ? TiSpeechNative.BuildInfo
+        : string.Join("; ", new[] { TiSpeechNative.BuildInfo }
+            .Concat(_synthesizer.FrontEnds.Select(f => f.BuildInfo ?? f.Name)).OfType<string>());
     public bool IsOpen { get { lock (_sync) return _open; } }
     public bool IsSpeaking { get { lock (_sync) return _active is not null; } }
     public bool CanRender => _synthesizer.UnavailableReason is null;
     public string? UnavailableReason => IsOpen ? null
         : _openError ?? _synthesizer.UnavailableReason ?? _player.UnavailableReason;
 
-    bool ITiPhonemeProvider.IsAvailable => TiSpeechNative.IsAvailable
-        && TiSpeechNative.Capabilities.HasFlag(TiEngineCapabilities.TextToPhonemes);
-    string? ITiPhonemeProvider.UnavailableReason => !TiSpeechNative.IsAvailable
+    bool ITiPhonemeProvider.IsAvailable => (TiSpeechNative.IsAvailable
+        && TiSpeechNative.Capabilities.HasFlag(TiEngineCapabilities.TextToPhonemes)) || _synthesizer.FrontEnds.Count > 0;
+    string? ITiPhonemeProvider.UnavailableReason => _synthesizer.FrontEnds.Count > 0 ? null
+        : !TiSpeechNative.IsAvailable
         ? TiSpeechNative.UnavailableReason : TiSpeechNative.Languages == 0
             ? "No language data is loaded. " + TiSpeechNative.DescribeMissingDlls("TIENG32.DLL or TISPAN32.DLL")
             : null;
@@ -103,6 +126,12 @@ public sealed class NativeTiSpeechBackend : ITiSpeechBackend, ITiPhonemeProvider
     {
         TiUserDictionary? dictionary;
         lock (_sync) dictionary = _dictionary;
+        if (_synthesizer.TryGet(language, out var frontEnd))
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            try { return frontEnd.TextToPhonemes(text, wordMarks: false); }
+            catch (Exception ex) { return TiPhonemeResult.Failure(TiStatus.BadParam, $"{frontEnd.Name} failed: {ex.Message}"); }
+        }
         return TiSpeechNative.TextToPhonemes(language, text, dictionary);
     }
 

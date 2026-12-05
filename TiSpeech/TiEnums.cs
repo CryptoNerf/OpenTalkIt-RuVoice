@@ -43,6 +43,14 @@ public enum TiLanguage : int
     English = 1,
     Spanish = 2,
     German  = 4,
+
+    /// <summary>
+    /// Not a SoftVoice language. Served by a managed <see cref="ITiTextFrontEnd"/>
+    /// that writes SoftVoice phonemes for a carrier language the native engine
+    /// does have. A high bit on purpose: it is never passed to the C ABI, and
+    /// if it were, the native side would answer TISPEECH_E_NOLANGUAGE.
+    /// </summary>
+    Russian = 0x100,
 }
 
 /// <summary>
@@ -107,4 +115,7 @@ public enum TiLanguageFlags : uint
     English = 1,
     Spanish = 2,
     German  = 4,
+
+    /// <summary>Managed front end only; see <see cref="TiLanguage.Russian"/>.</summary>
+    Russian = 0x100,
 }
