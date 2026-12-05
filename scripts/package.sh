@@ -100,6 +100,8 @@ case "$RID" in
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF
+        # Local builds carry quarantine/provenance attributes; sign a clean tree.
+        xattr -cr "$APP"
         codesign --force --deep --sign - "$APP"
         ;;
 esac
@@ -107,7 +109,14 @@ esac
 # Zip the folder itself, so the archive extracts into one directory.
 cd "$DIST"
 if [[ "$RID" == osx-* ]]; then
-    ditto -c -k --norsrc --noextattr --keepParent "$NAME" "$ZIP"
+    # Keep extended attributes (stored under __MACOSX, as Finder does): codesign
+    # keeps the signatures of the .dll files in Contents/MacOS there, and
+    # without them the unpacked app reads as damaged.
+    ditto -c -k --sequesterRsrc --keepParent "$NAME" "$ZIP"
+    check="$DIST/unpacked-$RID"
+    rm -rf "$check"; ditto -x -k "$ZIP" "$check"
+    codesign --verify --deep --strict "$check/$NAME/OpenTalkIt+RuVoice.app"
+    rm -rf "$check"
 elif command -v zip >/dev/null; then
     zip -qry "$ZIP" "$NAME"
 else
