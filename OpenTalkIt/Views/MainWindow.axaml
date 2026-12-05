@@ -3,7 +3,7 @@
         xmlns:views="clr-namespace:OpenTalkIt.Views"
         x:Class="OpenTalkIt.Views.MainWindow"
         Icon="/Assets/opentalkit.ico"
-        Title="OpenTalkIt"
+        Title="OpenTalkIt+RuVoice"
         Width="780" Height="640"
         MinWidth="720" MinHeight="600"
         Background="#1D0E3C">

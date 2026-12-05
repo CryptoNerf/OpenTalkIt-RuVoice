@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using TiSpeech;
+using TiSpeech.Russian;
 
 namespace OpenTalkIt.Services;
 
@@ -25,8 +26,9 @@ public sealed record SpeechBackendSelection(
 /// <summary>
 /// Composition root for the speech side of the app.
 ///
-/// Uses the portable engine and bundled English/Spanish data on every platform.
-/// The original Windows host remains a compatibility fallback when installed.
+/// Uses the portable engine and bundled English/Spanish data on every platform,
+/// and speaks Russian through the managed Russian front end and the English
+/// voice. The original Windows host remains a compatibility fallback when installed.
 /// </summary>
 public static class SpeechBackendFactory
 {
@@ -37,7 +39,7 @@ public static class SpeechBackendFactory
     /// </summary>
     public static SpeechBackendSelection Create(TiLanguageFlags languages)
     {
-        var native = new NativeTiSpeechBackend(CreatePlayer());
+        var native = new NativeTiSpeechBackend(CreatePlayer(), CreateFrontEnds());
 
         // Prefer the portable engine; it needs neither the original DLLs nor an x86 host.
         // The x86 host fallback exists only on Windows; elsewhere it only adds a
@@ -99,6 +101,28 @@ public static class SpeechBackendFactory
             : null;
 
         return new SpeechBackendSelection(best, native, false, error);
+    }
+
+    /// <summary>
+    /// Front ends for languages the native engine has no module for. A front
+    /// end that fails to load (a damaged lexicon resource, say) only takes its
+    /// own language away; it never stops the app from starting.
+    /// </summary>
+    private static ITiTextFrontEnd[] CreateFrontEnds()
+    {
+        try
+        {
+            var russian = RussianFrontEnd.CreateDefault();
+            // The full stress dictionary (~1 MB compressed) loads in the
+            // background, so the first Russian text does not wait for it.
+            _ = russian.Preload();
+            return [russian];
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Russian front end unavailable: {ex.Message}");
+            return [];
+        }
     }
 
     private static IPcmPlayer CreatePlayer()

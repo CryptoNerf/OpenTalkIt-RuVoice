@@ -44,7 +44,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public MainWindowViewModel(IExportService? exportService)
     {
-        var selection = SpeechBackendFactory.Create(TiLanguageFlags.English | TiLanguageFlags.Spanish);
+        var selection = SpeechBackendFactory.Create(
+            TiLanguageFlags.English | TiLanguageFlags.Spanish | TiLanguageFlags.Russian);
 
         Engine             = selection.Speech;
         PhonemeProvider    = selection.Phonemes;
@@ -52,7 +53,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         EngineErrorMessage = selection.SpeechError;
 
         PersonalityVM = new PersonalityControlViewModel();
-        ParameterVM   = new ParameterControlViewModel();
+        ParameterVM   = new ParameterControlViewModel
+        {
+            // Only a backend that is itself the native one with the Russian
+            // front end can speak it; the legacy Windows host cannot.
+            IsRussianAvailable = EngineAvailable && Engine is NativeTiSpeechBackend native
+                && native.SynthesisLanguages.HasFlag(TiLanguageFlags.Russian),
+        };
 
         // The phoneme VM reads the text out of TalkVM, and TalkVM owns the
         // phoneme VM, so one of the two has to be handed a deferred reference.

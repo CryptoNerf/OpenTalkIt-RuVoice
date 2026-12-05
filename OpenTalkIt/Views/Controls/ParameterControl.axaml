@@ -40,6 +40,13 @@
                          IsChecked="{Binding Language, Mode=TwoWay,
                                      Converter={StaticResource EnumToBool},
                                      ConverterParameter={x:Static tispeech:TiLanguage.Spanish}}"/>
+            <RadioButton Classes="y2k" GroupName="Language"
+                         Content="Russian"
+                         IsEnabled="{Binding IsRussianAvailable}"
+                         ToolTip.Tip="{Binding RussianToolTip}"
+                         IsChecked="{Binding Language, Mode=TwoWay,
+                                     Converter={StaticResource EnumToBool},
+                                     ConverterParameter={x:Static tispeech:TiLanguage.Russian}}"/>
         </StackPanel>
 
         <StackPanel Grid.Column="2" Margin="10,4" HorizontalAlignment="Center">

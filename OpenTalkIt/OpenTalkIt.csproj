@@ -181,6 +181,8 @@
         <!-- TiSpeech.Client lives one level up, as a sibling of this repo's
              OpenTalkIt/ folder (see README "Project Structure"). -->
         <ProjectReference Include="..\TiSpeech.Client\TiSpeech.Client.csproj" />
+        <!-- Russian text front end: pure managed, spoken through a native carrier voice. -->
+        <ProjectReference Include="..\TiSpeech.Russian\TiSpeech.Russian.csproj" />
     </ItemGroup>
 
     <!-- Drop the native SoftVoice DLLs into $(OutDir)x86\ before the x86 host
