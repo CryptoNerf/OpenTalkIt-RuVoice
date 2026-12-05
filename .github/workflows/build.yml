@@ -1,0 +1,131 @@
+# Tests OpenTalkIt+RuVoice on Windows, macOS and Linux and packages it for
+# each. A v* tag also creates a draft GitHub release with the three zips; it
+# is published by hand after checking it.
+#
+# The engine library (libtispeech) in tests and packages is the portable one
+# from TalkIt_OSS/tools/build_release.sh, as in glebasos's releases: Linux and
+# Windows cross-compiled with zig on Linux, macOS built on a Mac.
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  engine:
+    name: engine (linux-x64, win-x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - run: |
+          for rid in linux-x64 win-x64; do
+            TalkIt_OSS/tools/build_release.sh "$rid" >/dev/null
+          done
+      - uses: actions/upload-artifact@v5
+        with:
+          name: engine-cross
+          path: |
+            TalkIt_OSS/dist/linux-x64/libtispeech.so
+            TalkIt_OSS/dist/win-x64/libtispeech.dll
+          if-no-files-found: error
+
+  build:
+    name: ${{ matrix.rid }}
+    needs: engine
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,  rid: linux-x64, lib: libtispeech.so }
+          - { os: windows-latest, rid: win-x64,   lib: libtispeech.dll }
+          - { os: macos-latest,   rid: osx-arm64, lib: libtispeech.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      ENGINE_DIR: ${{ github.workspace }}/TalkIt_OSS/dist/${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Engine (built here)
+        if: runner.os == 'macOS'
+        run: TalkIt_OSS/tools/build_release.sh ${{ matrix.rid }} >/dev/null
+      - name: Engine (cross-built)
+        if: runner.os != 'macOS'
+        uses: actions/download-artifact@v5
+        with:
+          name: engine-cross
+          path: TalkIt_OSS/dist
+
+      # TISPEECH_REQUIRE_NATIVE turns a missing engine into a failure instead
+      # of quietly skipped synthesis tests.
+      - name: Test
+        env:
+          TISPEECH_NATIVE_DIR: ${{ env.ENGINE_DIR }}
+          TISPEECH_REQUIRE_NATIVE: "1"
+        run: |
+          for project in TiSpeech.Russian/tests/TiSpeech.Russian.Tests OpenTalkIt/tests/OpenTalkIt.Tests; do
+            dotnet test "$project" -c Release -p:TiSpeechBuildNative=false
+          done
+
+      - name: Package
+        run: |
+          version=dev
+          [[ "$GITHUB_REF_TYPE" == tag ]] && version="$GITHUB_REF_NAME"
+          scripts/package.sh ${{ matrix.rid }} "$ENGINE_DIR/${{ matrix.lib }}" "$version"
+
+      - name: Start the packaged app
+        run: scripts/smoke.sh ${{ matrix.rid }}
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: OpenTalkIt-RuVoice-${{ matrix.rid }}
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: OpenTalkIt-RuVoice-*
+          merge-multiple: true
+          path: release
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=(--generate-notes)
+          [[ -f packaging/RELEASE_NOTES.md ]] && notes=(--notes-file packaging/RELEASE_NOTES.md)
+          gh release create "$GITHUB_REF_NAME" release/*.zip --draft \
+            --title "OpenTalkIt+RuVoice ${GITHUB_REF_NAME#v}" "${notes[@]}"

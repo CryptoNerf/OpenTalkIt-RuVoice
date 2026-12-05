@@ -14,6 +14,21 @@ public class NativeSynthesisTests
     private static bool CanSynthesize(TiLanguage carrier) =>
         (TiSpeechNative.SynthesisLanguages & (TiLanguageFlags)(uint)carrier) != 0;
 
+    /// <summary>
+    /// The tests above pass quietly without the engine. CI sets
+    /// TISPEECH_REQUIRE_NATIVE=1 so a missing or broken libtispeech fails the
+    /// run instead of shipping a release that cannot speak.
+    /// </summary>
+    [Fact]
+    public void TheEngineIsPresentWhenRequired()
+    {
+        if (Environment.GetEnvironmentVariable("TISPEECH_REQUIRE_NATIVE") != "1") return;
+        Assert.True(TiSpeechNative.IsAvailable,
+            $"libtispeech did not load: {TiSpeechNative.UnavailableReason} {TiSpeechNative.UnavailableDetail}");
+        Assert.True(CanSynthesize(TiLanguage.English), "libtispeech has no English synthesis data, which Russian is spoken with.");
+        Assert.True(CanSynthesize(TiLanguage.Spanish), "libtispeech has no Spanish synthesis data.");
+    }
+
     public static TheoryData<string> Sentences =>
     [
         "Привет, как дела?",

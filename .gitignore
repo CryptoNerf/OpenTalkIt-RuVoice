@@ -10,3 +10,6 @@ obj/
 
 # Raw sources for rebuilding the dictionaries (large; see data-sources/README in TiSpeech.Russian)
 /data-sources/
+
+# Packages from scripts/package.sh
+/dist/
