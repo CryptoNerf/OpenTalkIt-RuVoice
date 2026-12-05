@@ -1,0 +1,11 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:OpenTalkIt.Views"
+        x:Class="OpenTalkIt.Views.MainWindow"
+        Icon="/Assets/opentalkit.ico"
+        Title="OpenTalkIt"
+        Width="780" Height="640"
+        MinWidth="720" MinHeight="600"
+        Background="#1D0E3C">
+    <views:MainView/>
+</Window>
