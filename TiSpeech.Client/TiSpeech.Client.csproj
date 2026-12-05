@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- dist/build-legacy-mac.sh: .NET 8's macOS runtime still loads on 10.15/11; .NET 10's needs 12. -->
+    <TargetFramework Condition="'$(OpenTalkItNet8)' == 'true'">net8.0</TargetFramework>
+    <AssemblyName>TiSpeech.Client</AssemblyName>
+    <!-- Same namespace as TiSpeech so it's a drop-in reference swap -->
+    <RootNamespace>TiSpeech</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>14</LangVersion>
+  </PropertyGroup>
+
+  <!-- Reference TiSpeech for the enum/type definitions only.
+       TiSpeech.dll is AnyCPU — no P/Invoke fires in the x64 host process
+       because TiSpeechClient never instantiates TiSpeechEngine. -->
+  <ItemGroup>
+    <ProjectReference Include="..\TiSpeech\TiSpeech.csproj" />
+  </ItemGroup>
+
+</Project>
