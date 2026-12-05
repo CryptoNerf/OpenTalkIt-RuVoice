@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- rusay: svsay for Russian text. Prints what the front end decided
+       (stress, IPA, SoftVoice phonemes) and writes the native engine's WAV,
+       for the listening tests of architecture section 8, phase 0. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>rusay</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\TiSpeech.Russian.csproj" />
+  </ItemGroup>
+
+</Project>

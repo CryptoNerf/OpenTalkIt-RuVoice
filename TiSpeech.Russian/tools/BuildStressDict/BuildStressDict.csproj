@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Builds Resources/ru_stress.dict, the full Russian form dictionary, from
+       a wiktextract (kaikki.org) dump of Wiktionary's Russian entries. Run
+       offline; the app only ever reads the result. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>build-stress-dict</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\TiSpeech.Russian.csproj" />
+  </ItemGroup>
+
+</Project>

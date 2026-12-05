@@ -1,0 +1,21 @@
+{
+  "file": "ru_stress.dict",
+  "format": "TiSpeech.Russian CompactStressDictionary v1",
+  "forms": 929886,
+  "homographs": 19890,
+  "nounForms": 230078,
+  "nounFile": "ru_nouns.dict",
+  "nounHomographs": 1438,
+  "bytes": 1179528,
+  "source": {
+    "name": "English Wiktionary, Russian entries, via wiktextract (kaikki.org)",
+    "url": "https://kaikki.org/dictionary/Russian/kaikki.org-dictionary-Russian.jsonl.gz",
+    "file": "kaikki-ru.jsonl.gz",
+    "sha256": "86a781a5685d614efd439e326eed0bf0ad9cda9f67b854f8b6c93212c5345b3e",
+    "retrieved": "2026-12-04",
+    "entries": 443260
+  },
+  "license": "CC BY-SA 4.0 and GFDL (Wiktionary content); the dictionary file is an adaptation under CC BY-SA 4.0",
+  "attribution": "Wiktionary contributors, https://en.wiktionary.org/; extraction by wiktextract (Tatu Ylonen)",
+  "tool": "TiSpeech.Russian/tools/BuildStressDict"
+}

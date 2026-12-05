@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Russian text front end for the SoftVoice reconstruction: text in, a
+       SoftVoice phoneme string out, synthesised by a carrier language's
+       native module (see docs/RUSSIAN_TTS_ARCHITECTURE.md in OpenTalkIt).
+       Pure managed code with no package dependencies, so it runs on every
+       target OpenTalkIt has: desktop, Android and browser-wasm. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- dist/build-legacy-mac.sh builds everything for .NET 8. -->
+    <TargetFramework Condition="'$(OpenTalkItNet8)' == 'true'">net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TiSpeech.Russian</RootNamespace>
+    <AssemblyName>TiSpeech.Russian</AssemblyName>
+    <LangVersion>14</LangVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;tools\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TiSpeech\TiSpeech.csproj" />
+    <EmbeddedResource Include="Resources\*.txt" LogicalName="TiSpeech.Russian.%(Filename)%(Extension)" />
+    <!-- Built by tools/BuildStressDict from Wiktionary (CC BY-SA); see Resources/ru_stress.manifest.json. -->
+    <EmbeddedResource Include="Resources\*.dict" LogicalName="TiSpeech.Russian.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="TiSpeech.Russian.Tests" />
+  </ItemGroup>
+
+</Project>
