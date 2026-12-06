@@ -2,7 +2,8 @@
 # TalkIt_OSS engine. See docs/ARCHITECTURE.md.
 #
 #   cmake -S TalkItSinger -B TalkItSinger/build -DCMAKE_BUILD_TYPE=Release
-#   cmake --build TalkItSinger/build --target TalkItSinger_All -j
+#   cmake --build TalkItSinger/build --target TalkItSinger_All SingerTests SingerHostCheck -j
+#   ctest --test-dir TalkItSinger/build/tests   (the engine's own tests are not built here)
 cmake_minimum_required(VERSION 3.25)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -24,6 +25,9 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
+enable_testing()
+
 add_subdirectory(engine)
+add_subdirectory(singer)
 add_subdirectory(plugin)
 add_subdirectory(tests)

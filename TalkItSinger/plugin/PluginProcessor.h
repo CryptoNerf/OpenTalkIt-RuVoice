@@ -2,21 +2,38 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "singer/Lyrics.h"
+#include "singer/Voice.h"
+
+#include <array>
+#include <atomic>
 #include <memory>
 #include <string>
-#include <vector>
 
 /**
- * Phase 0 prototype (docs/ARCHITECTURE.md, section 9): every MIDI note sings
- * the whole text at the note's pitch, monophonic, last note wins. The text is
- * English or Spanish (the engine's own front ends) or a SoftVoice phoneme
- * string, which is how Russian can be tried before the C++ port: paste the
- * "phonemes:" line rusay prints.
+ * TalkIt Singer (docs/ARCHITECTURE.md). Phase 2: every MIDI note sings the
+ * next syllable of the lyrics at the note's pitch, its vowel held while the
+ * note is down; "Whole text" mode keeps phase 0's behaviour (each note speaks
+ * all of it). Monophonic, last note wins. The text is English or Spanish (the
+ * engine's own front ends) or SoftVoice phonemes, which is how Russian can be
+ * sung before the C++ port: paste the "phonemes:" line rusay prints.
  */
 class TalkItSingerProcessor final : public juce::AudioProcessor
 {
 public:
     enum class TextMode { English = 0, Spanish = 1, Phonemes = 2 };
+    enum class PlayMode { Syllables = 0, WholeText = 1 };
+
+    /** What the notes sing: the lyrics, and the whole text for "Whole text" mode. */
+    struct Score
+    {
+        singer::Lyrics lyrics;
+        std::string wholeText;
+        uint32_t language = 1;
+    };
+
+    /** MIDI notes 0..11 (C-2..B-2 in Ableton, C0..B0 in FL Studio) jump to lines 1..12. */
+    static constexpr int keyswitchCount = 12;
 
     TalkItSingerProcessor();
     ~TalkItSingerProcessor() override = default;
@@ -49,48 +66,50 @@ public:
     void setText (const juce::String& text, TextMode mode);
     juce::String getText() const { return text; }
     TextMode getTextMode() const { return textMode; }
-    /** What the last setText produced: the phonemes, or why there are none. */
+    /** What the last setText produced: the syllable count, or why there are none. */
     juce::String getStatus() const { return status; }
+    /** Message thread: the lyrics as last set. */
+    std::shared_ptr<const Score> getScore() const { return messageScore; }
+
+    /** The syllable the next note sings. */
+    int getCursor() const { return cursor.load(); }
+    /** Any thread: the next note sings syllable `index`. */
+    void requestCursor (int index) { requestedCursor.store (index); }
 
     juce::AudioProcessorValueTreeState parameters;
 
     static const juce::StringArray voiceNames;
 
 private:
-    /** What a note sings: the phonemes and the engine language to speak them in. */
-    struct Score
-    {
-        std::string phonemes;
-        uint32_t language = 1;
-    };
-
-    void startNote (int note);
-    void releaseNote();
-    void renderVoice (float* out, int start, int end);
+    void noteOn (int note, float velocity);
+    void noteOff (int note);
+    void allNotesOff();
+    singer::Voice* freeVoice();
 
     // Message thread.
     juce::String text;
     TextMode textMode = TextMode::English;
     juce::String status;
+    std::shared_ptr<const Score> messageScore;
 
     // Shared: replaced by the message thread, read by the audio thread.
     juce::SpinLock scoreLock;
     std::shared_ptr<const Score> score;
+    std::atomic<int> cursor { 0 };
+    std::atomic<int> requestedCursor { -1 };
 
-    // Audio thread: one voice.
-    std::vector<float> voice;      // engine output, 11025 Hz, -1..1
-    double readPosition = 0.0;
-    double step = 0.0;             // engine samples per output sample
-    double hostRate = 44100.0;
+    // Audio thread.
+    std::array<singer::Voice, 4> voices;
+    singer::Voice* current = nullptr;
     int currentNote = -1;
-    bool sounding = false;
-    bool releasing = false;
-    float envelope = 0.0f;
-    float attackStep = 0.0f;
-    float releaseStep = 0.0f;
-    float pitchBendRatio = 1.0f;
+    bool currentIsWholeText = false;
+    double hostRate = 44100.0;
+    double pitchBend = 1.0;
+    bool wasPlaying = false;
+    double lastPpq = 0.0;
 
     std::atomic<float>* voiceParameter = nullptr;
+    std::atomic<float>* playParameter = nullptr;
     std::atomic<float>* naturalParameter = nullptr;
     std::atomic<float>* releaseParameter = nullptr;
     std::atomic<float>* gainParameter = nullptr;

@@ -1,7 +1,8 @@
 // singer-host-check: loads a built TalkIt Singer (VST3 path or AU identifier)
-// the way a DAW does, plays one note, writes the result to a WAV file and
-// checks it: the plugin loads, the note sounds, the pitch is the note's, the
-// output is finite and silent again after the release.
+// the way a DAW does, plays one held note, then a keyswitch and an
+// eight-note phrase (four detached notes, four legato), writes the result to
+// a WAV file and checks it: the plugin loads, every note sounds at its own
+// pitch, the output is finite and silent again after the last release.
 //
 //   singer-host-check PLUGIN OUT.wav [MIDI_NOTE=69] [SAMPLE_RATE=48000]
 //
@@ -80,7 +81,7 @@ int run (const juce::StringArray& args)
     }
     const auto pluginId = args[0];
     const juce::File output (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]));
-    const int note = args.size() > 2 ? args[2].getIntValue() : 69;
+    const int note = args.size() > 2 ? args[2].getIntValue() : 69; // the held note
     const int rate = args.size() > 3 ? args[3].getIntValue() : 48000;
     const int block = 512;
 
@@ -111,17 +112,39 @@ int run (const juce::StringArray& args)
     plugin->prepareToPlay (rate, block);
 
     const int channels = juce::jmax (1, plugin->getTotalNumOutputChannels());
-    const int noteOffAt = rate * 3 / 2, total = rate * 3;
+
+    // The score: one held note, a keyswitch back to line 1, then the phrase.
+    struct Event { int at; juce::MidiMessage message; };
+    std::vector<Event> events;
+    struct Sung { int note; int on; int off; };
+    std::vector<Sung> notes;
+    const auto seconds = [rate] (double s) { return (int) std::lround (s * rate); };
+    const auto addNote = [&] (int n, double on, double off) {
+        events.push_back ({ seconds (on), juce::MidiMessage::noteOn (1, n, (juce::uint8) 100) });
+        events.push_back ({ seconds (off), juce::MidiMessage::noteOff (1, n) });
+        notes.push_back ({ n, seconds (on), seconds (off) });
+    };
+    addNote (note, 0.0, 1.5);
+    events.push_back ({ seconds (2.9), juce::MidiMessage::noteOn (1, 0, (juce::uint8) 100) });
+    events.push_back ({ seconds (2.95), juce::MidiMessage::noteOff (1, 0) });
+    const int phrase[] = { 60, 62, 64, 65, 67, 65, 64, 62 };
+    for (int i = 0; i < 8; ++i)
+    {
+        const double on = 3.0 + 0.4 * i;
+        // The last four overlap the next note by 30 ms: legato.
+        addNote (phrase[i], on, i < 4 ? on + 0.3 : on + 0.43);
+    }
+    const int total = seconds (3.0 + 0.4 * 8 + 1.5);
+
     std::vector<float> rendered;
     rendered.reserve ((size_t) total);
     juce::AudioBuffer<float> buffer (channels, block);
     for (int at = 0; at < total; at += block)
     {
         juce::MidiBuffer midi;
-        if (at == 0)
-            midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0);
-        if (noteOffAt >= at && noteOffAt < at + block)
-            midi.addEvent (juce::MidiMessage::noteOff (1, note), noteOffAt - at);
+        for (const auto& e : events)
+            if (e.at >= at && e.at < at + block)
+                midi.addEvent (e.message, e.at - at);
         buffer.clear();
         plugin->processBlock (buffer, midi);
         for (int i = 0; i < block && at + i < total; ++i)
@@ -135,18 +158,26 @@ int run (const juce::StringArray& args)
     float peak = 0.0f;
     for (const auto s : rendered) peak = std::max (peak, std::abs (s));
     float tail = 0.0f;
-    for (size_t i = (size_t) (rate * 2.5); i < rendered.size(); ++i) tail = std::max (tail, std::abs (rendered[i]));
-    const double expected = juce::MidiMessage::getMidiNoteInHertz (note);
-    const double f0 = medianF0 (rendered, rate);
-    const double cents = f0 > 0.0 ? 1200.0 * std::log2 (f0 / expected) : 9999.0;
-
-    std::printf ("peak %.3f, tail %.5f, F0 %.1f Hz (note %d = %.1f Hz, %+.0f cents) -> %s\n",
-                 peak, tail, f0, note, expected, cents, output.getFullPathName().toRawUTF8());
+    for (size_t i = (size_t) (total - rate / 2); i < rendered.size(); ++i) tail = std::max (tail, std::abs (rendered[i]));
+    std::printf ("peak %.3f, tail %.5f -> %s\n", peak, tail, output.getFullPathName().toRawUTF8());
     if (! finite) { std::puts ("FAIL: non-finite samples"); ok = false; }
-    if (peak < 0.05f) { std::puts ("FAIL: the note is (almost) silent"); ok = false; }
     if (peak > 1.0f) { std::puts ("FAIL: the output clips"); ok = false; }
-    if (tail > 0.001f) { std::puts ("FAIL: still sounding a second after the release"); ok = false; }
-    if (std::abs (cents) > 25.0) { std::puts ("FAIL: the pitch is not the note's"); ok = false; }
+    if (tail > 0.001f) { std::puts ("FAIL: still sounding a second after the last release"); ok = false; }
+
+    for (const auto& n : notes)
+    {
+        // The vowel, after the onset's consonants and before the next note.
+        const int from = n.on + rate / 8, to = std::min (n.off, n.on + rate * 3 / 10 + (n.off - n.on > rate ? rate : 0));
+        std::vector<float> part (rendered.begin() + from, rendered.begin() + to);
+        float notePeak = 0.0f;
+        for (const auto s : part) notePeak = std::max (notePeak, std::abs (s));
+        const double expected = juce::MidiMessage::getMidiNoteInHertz (n.note);
+        const double f0 = medianF0 (part, rate);
+        const double cents = f0 > 0.0 ? 1200.0 * std::log2 (f0 / expected) : 9999.0;
+        std::printf ("  note %d at %.2f s: peak %.3f, F0 %.1f Hz (%+.0f cents)\n", n.note, (double) n.on / rate, notePeak, f0, cents);
+        if (notePeak < 0.03f) { std::printf ("FAIL: note %d at %.2f s is (almost) silent\n", n.note, (double) n.on / rate); ok = false; }
+        if (std::abs (cents) > 25.0) { std::printf ("FAIL: note %d at %.2f s is off pitch\n", n.note, (double) n.on / rate); ok = false; }
+    }
     std::puts (ok ? "OK" : "FAILED");
     return ok ? 0 : 1;
 }

@@ -17,3 +17,14 @@ target_link_libraries(SingerHostCheck
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+
+# singer-tests: the singing model without JUCE (SingerTests.cpp). ctest runs it.
+add_executable(SingerTests SingerTests.cpp)
+set_target_properties(SingerTests PROPERTIES OUTPUT_NAME singer-tests)
+target_link_libraries(SingerTests PRIVATE singer)
+add_test(NAME singer COMMAND SingerTests)
+
+# singer-demo: sings a melody to a WAV file without a DAW (SingerDemo.cpp).
+add_executable(SingerDemo SingerDemo.cpp)
+set_target_properties(SingerDemo PROPERTIES OUTPUT_NAME singer-demo)
+target_link_libraries(SingerDemo PRIVATE singer)

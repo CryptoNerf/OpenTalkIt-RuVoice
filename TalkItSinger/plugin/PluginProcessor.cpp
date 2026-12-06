@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include "singer/SyllableRenderer.h"
+
 #include <tispeech/capi.h>
 
 #include <algorithm>
@@ -8,17 +10,14 @@
 
 namespace
 {
-constexpr double engineRate = 11025.0;
-constexpr uint32_t languageEnglish = TISPEECH_LANG_ENGLISH;
-constexpr uint32_t languageSpanish = TISPEECH_LANG_SPANISH;
-constexpr int f0Natural = 0, f0Monotone = 2;
-
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "voice", 1 }, "Voice",
                                                          TalkItSingerProcessor::voiceNames, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "play", 1 }, "Each note sings",
+                                                         StringArray { "Next syllable", "Whole text" }, 0));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "natural", 1 }, "Natural intonation", false));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "release", 1 }, "Release",
                                                         NormalisableRange<float> (5.0f, 1000.0f, 1.0f, 0.4f), 80.0f,
@@ -27,6 +26,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                         NormalisableRange<float> (-24.0f, 6.0f, 0.1f), -6.0f,
                                                         AudioParameterFloatAttributes().withLabel ("dB")));
     return layout;
+}
+
+/** The front end's phonemes for one line of text, or the error code. */
+int32_t textToPhonemes (uint32_t language, const juce::String& line, std::string& out)
+{
+    std::vector<char> buffer (4096);
+    int32_t rc = TISPEECH_OK;
+    for (;;)
+    {
+        rc = tispeech_text_to_phonemes (language, line.toRawUTF8(), buffer.data(), (int32_t) buffer.size());
+        if (rc != TISPEECH_E_BUFFERFULL || buffer.size() >= (1u << 20))
+            break;
+        buffer.resize (buffer.size() * 2);
+    }
+    if (rc == TISPEECH_OK)
+        out = buffer.data();
+    return rc;
 }
 } // namespace
 
@@ -41,11 +57,12 @@ TalkItSingerProcessor::TalkItSingerProcessor()
       parameters (*this, nullptr, "TalkItSinger", createLayout())
 {
     voiceParameter = parameters.getRawParameterValue ("voice");
+    playParameter = parameters.getRawParameterValue ("play");
     naturalParameter = parameters.getRawParameterValue ("natural");
     releaseParameter = parameters.getRawParameterValue ("release");
     gainParameter = parameters.getRawParameterValue ("gain");
-    // Long enough for a few sentences, so a note rarely reallocates.
-    voice.reserve ((size_t) engineRate * 60);
+    for (auto& voice : voices)
+        voice.prepare (hostRate, 30.0);
     setText ("La la la, I can sing.", TextMode::English);
 }
 
@@ -58,11 +75,13 @@ bool TalkItSingerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 void TalkItSingerProcessor::prepareToPlay (double sampleRate, int)
 {
     hostRate = sampleRate;
-    attackStep = (float) (1.0 / (0.003 * sampleRate));
-    sounding = false;
-    releasing = false;
-    envelope = 0.0f;
+    // Room for a syllable, or about 30 s of "Whole text", without allocating
+    // on the audio thread.
+    for (auto& voice : voices)
+        voice.prepare (hostRate, 30.0);
+    current = nullptr;
     currentNote = -1;
+    wasPlaying = false;
 }
 
 void TalkItSingerProcessor::setText (const juce::String& newText, TextMode mode)
@@ -71,156 +90,201 @@ void TalkItSingerProcessor::setText (const juce::String& newText, TextMode mode)
     textMode = mode;
 
     auto next = std::make_shared<Score>();
-    if (mode == TextMode::Phonemes)
+    next->language = mode == TextMode::Spanish ? TISPEECH_LANG_SPANISH : TISPEECH_LANG_ENGLISH;
+    std::vector<std::string> lines;
+    juce::StringArray problems;
+    for (const auto& raw : juce::StringArray::fromLines (newText))
     {
-        // A SoftVoice phoneme string, spoken with the English data, as Russian is.
-        next->phonemes = newText.trim().toStdString();
-        next->language = languageEnglish;
-        status = next->phonemes.empty() ? "No phonemes." : juce::String ("Phonemes as entered.");
-    }
-    else
-    {
-        next->language = mode == TextMode::Spanish ? languageSpanish : languageEnglish;
-        std::vector<char> out (4096);
-        int32_t rc = TISPEECH_OK;
-        for (;;)
+        const auto line = raw.trim();
+        if (line.isEmpty())
+            continue;
+        if (mode == TextMode::Phonemes)
         {
-            rc = tispeech_text_to_phonemes (next->language, newText.toRawUTF8(), out.data(), (int32_t) out.size());
-            if (rc != TISPEECH_E_BUFFERFULL || out.size() >= (1u << 20))
-                break;
-            out.resize (out.size() * 2);
+            // SoftVoice phonemes, spoken with the English data, as Russian is.
+            lines.push_back (line.toUpperCase().replace ("@W", "@w").toStdString());
+            continue;
         }
+        std::string phonemes;
+        const auto rc = textToPhonemes (next->language, line, phonemes);
         if (rc == TISPEECH_OK)
-        {
-            next->phonemes = out.data();
-            status = juce::String (next->phonemes);
-        }
+            lines.push_back (phonemes);
         else
-        {
-            status = rc == TISPEECH_E_BADPARAM
-                         ? "This text cannot be converted (non Latin-1 letters, or longer than 514 characters)."
-                         : "Text conversion failed: error 0x" + juce::String::toHexString (rc);
-        }
+            problems.add ("\"" + line.substring (0, 30) + "\": "
+                          + (rc == TISPEECH_E_BADPARAM ? juce::String ("cannot be read (a line is at most 514 characters)")
+                                                       : "error 0x" + juce::String::toHexString (rc)));
     }
 
-    const juce::SpinLock::ScopedLockType lock (scoreLock);
-    score = next;
+    const auto rules = mode == TextMode::English   ? singer::SyllableRules::English
+                     : mode == TextMode::Spanish   ? singer::SyllableRules::Spanish
+                                                   : singer::SyllableRules::Russian;
+    next->lyrics = singer::buildLyrics (lines, rules);
+    for (const auto& line : lines)
+        next->wholeText += (next->wholeText.empty() ? "" : " ") + line;
+    for (const auto& word : next->lyrics.problems)
+        problems.add ("not phonemes: " + juce::String (word));
+
+    const auto syllables = (int) next->lyrics.syllables.size();
+    const auto lineCount = (int) next->lyrics.lineStarts.size();
+    status = syllables == 0 ? juce::String ("No syllables.")
+                            : juce::String (syllables) + (syllables == 1 ? " syllable" : " syllables") + " in "
+                                  + juce::String (lineCount) + (lineCount == 1 ? " line." : " lines.");
+    if (! problems.isEmpty())
+        status += " " + problems.joinIntoString ("; ");
+
+    messageScore = next;
+    {
+        const juce::SpinLock::ScopedLockType lock (scoreLock);
+        score = std::move (next);
+    }
+    requestCursor (0);
 }
 
-void TalkItSingerProcessor::startNote (int note)
+singer::Voice* TalkItSingerProcessor::freeVoice()
 {
-    std::shared_ptr<const Score> current;
+    for (auto& voice : voices)
+        if (! voice.isActive())
+            return &voice;
+    // All busy (fast notes with long tails): take one that is not the current.
+    for (auto& voice : voices)
+        if (&voice != current)
+        {
+            voice.stopNow();
+            return &voice;
+        }
+    return &voices[0];
+}
+
+void TalkItSingerProcessor::noteOn (int note, float velocity)
+{
+    std::shared_ptr<const Score> sung;
     {
         const juce::SpinLock::ScopedTryLockType lock (scoreLock);
         if (! lock.isLocked())
             return; // the text is being replaced right now; skip this note
-        current = score;
+        sung = score;
     }
-    if (current == nullptr || current->phonemes.empty())
+    if (sung == nullptr)
         return;
 
-    const double hz = juce::jlimit (10.0, 2000.0, juce::MidiMessage::getMidiNoteInHertz (note));
-    tispeech_voice_options options { (int32_t) voiceParameter->load(), (int32_t) std::lround (hz), -1, -1,
-                                     naturalParameter->load() > 0.5f ? f0Natural : f0Monotone,
-                                     -1, -1, -1, -1 };
-
-    uint8_t* samples = nullptr;
-    int32_t count = 0, rate = 0;
-    // About 0.1 ms per second of speech; see ARCHITECTURE.md, D6.
-    if (tispeech_synthesize_ex (current->language, current->phonemes.c_str(), &options,
-                                &samples, &count, &rate) != TISPEECH_OK)
-        return;
-
-    // The engine pads its last buffer with silence (0x80): trim it.
-    int32_t end = count;
-    while (end > 0 && std::abs ((int) samples[end - 1] - 0x80) <= 1)
-        --end;
-
-    voice.resize ((size_t) end);
-    for (int32_t i = 0; i < end; ++i)
-        voice[(size_t) i] = (float) ((int) samples[i] - 0x80) / 128.0f;
-    tispeech_free_samples (samples);
-
-    step = (rate > 0 ? rate : engineRate) / hostRate;
-    readPosition = 0.0;
-    currentNote = note;
-    sounding = end > 1;
-    releasing = false;
-    // Every note starts with a 3 ms attack (prepareToPlay's attackStep).
-    envelope = 0.0f;
-}
-
-void TalkItSingerProcessor::releaseNote()
-{
-    if (! sounding)
-        return;
-    releasing = true;
-    releaseStep = (float) (1.0 / (std::max (5.0f, releaseParameter->load()) * 0.001 * hostRate));
-}
-
-void TalkItSingerProcessor::renderVoice (float* out, int start, int end)
-{
-    if (! sounding)
-        return;
-    const auto last = (double) voice.size() - 1.0;
-    const double advance = step * pitchBendRatio;
-    for (int i = start; i < end; ++i)
+    if (note < keyswitchCount)
     {
-        if (readPosition >= last)
-        {
-            sounding = false;
-            return;
-        }
-        // Linear interpolation: keeps the original's 11 kHz grain (D7, "Lo-fi").
-        const auto index = (size_t) readPosition;
-        const auto frac = (float) (readPosition - (double) index);
-        const float sample = voice[index] + frac * (voice[index + 1] - voice[index]);
-
-        if (releasing)
-        {
-            envelope -= releaseStep;
-            if (envelope <= 0.0f)
-            {
-                envelope = 0.0f;
-                sounding = false;
-                return;
-            }
-        }
-        else if (envelope < 1.0f)
-        {
-            envelope = std::min (1.0f, envelope + attackStep);
-        }
-
-        out[i] += sample * envelope;
-        readPosition += advance;
+        if (note < (int) sung->lyrics.lineStarts.size())
+            cursor.store (sung->lyrics.lineStarts[(size_t) note]);
+        return;
     }
+
+    const bool wholeText = (int) playParameter->load() == (int) PlayMode::WholeText;
+    if (wholeText ? sung->wholeText.empty() : sung->lyrics.empty())
+        return;
+
+    // The note before ends: its coda sounds while the new syllable begins.
+    if (current != nullptr && current->isActive())
+    {
+        if (currentIsWholeText)
+            current->fadeOut (0.01);
+        else
+            current->finishQuickly();
+    }
+    auto* voice = freeVoice();
+
+    singer::VoiceSettings settings;
+    settings.personality = (int) voiceParameter->load();
+    const double hz = juce::MidiMessage::getMidiNoteInHertz (note);
+    int32_t rc = TISPEECH_OK;
+    // About 0.1 ms per syllable; see ARCHITECTURE.md, D6.
+    if (wholeText)
+    {
+        rc = singer::renderSyllable (sung->language, sung->wholeText, settings, hz,
+                                     naturalParameter->load() < 0.5f, false, voice->syllable());
+    }
+    else
+    {
+        const auto count = (int) sung->lyrics.syllables.size();
+        auto index = cursor.load();
+        if (index < 0 || index >= count)
+            index = 0;
+        cursor.store ((index + 1) % count);
+        // A held vowel is steadiest without the voice's pitch jitter.
+        settings.f0Perturb = 0;
+        rc = singer::renderSyllable (sung->language, sung->lyrics.syllables[(size_t) index].phonemes, settings, hz,
+                                     true, true, voice->syllable());
+    }
+    if (rc != TISPEECH_OK)
+        return;
+
+    voice->start (0.4f + 0.6f * velocity, ! wholeText);
+    current = voice;
+    currentNote = note;
+    currentIsWholeText = wholeText;
+}
+
+void TalkItSingerProcessor::noteOff (int note)
+{
+    if (note != currentNote || current == nullptr)
+        return;
+    if (currentIsWholeText)
+        current->fadeOut (std::max (5.0f, releaseParameter->load()) * 0.001);
+    else
+        current->release();
+    currentNote = -1;
+}
+
+void TalkItSingerProcessor::allNotesOff()
+{
+    for (auto& voice : voices)
+        voice.fadeOut (0.05);
+    currentNote = -1;
 }
 
 void TalkItSingerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
+
+    // The lyrics start again when playback starts or jumps back (a loop).
+    if (auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
+        {
+            const bool playing = position->getIsPlaying();
+            const auto ppq = position->getPpqPosition();
+            bool restart = playing && ! wasPlaying;
+            if (playing && wasPlaying && ppq.hasValue() && *ppq < lastPpq - 0.01)
+                restart = true;
+            if (ppq.hasValue())
+                lastPpq = *ppq;
+            wasPlaying = playing;
+            if (restart)
+                cursor.store (0);
+        }
+    if (const auto requested = requestedCursor.exchange (-1); requested >= 0)
+        cursor.store (requested);
+
     auto* out = buffer.getWritePointer (0);
     const int length = buffer.getNumSamples();
+    const auto renderTo = [&] (int from, int to) {
+        if (to > from)
+            for (auto& voice : voices)
+                voice.render (out + from, to - from, pitchBend);
+    };
 
     int position = 0;
     for (const auto metadata : midi)
     {
         const auto message = metadata.getMessage();
         const int at = juce::jlimit (0, length, metadata.samplePosition);
-        renderVoice (out, position, at);
+        renderTo (position, at);
         position = at;
 
         if (message.isNoteOn())
-            startNote (message.getNoteNumber());
-        else if (message.isNoteOff() && message.getNoteNumber() == currentNote)
-            releaseNote();
+            noteOn (message.getNoteNumber(), message.getFloatVelocity());
+        else if (message.isNoteOff())
+            noteOff (message.getNoteNumber());
         else if (message.isAllNotesOff() || message.isAllSoundOff())
-            releaseNote();
+            allNotesOff();
         else if (message.isPitchWheel())
-            pitchBendRatio = (float) std::pow (2.0, ((message.getPitchWheelValue() - 8192) / 8192.0) * 2.0 / 12.0);
+            pitchBend = std::pow (2.0, ((message.getPitchWheelValue() - 8192) / 8192.0) * 2.0 / 12.0);
     }
-    renderVoice (out, position, length);
+    renderTo (position, length);
 
     buffer.applyGain (0, 0, length, juce::Decibels::decibelsToGain (gainParameter->load()));
     for (int channel = 1; channel < buffer.getNumChannels(); ++channel)

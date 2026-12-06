@@ -1,0 +1,122 @@
+// singer-demo: sings a melody to a WAV file without a DAW, the way the plugin
+// does (one syllable per note, the vowel held, legato into the next note).
+//
+//   singer-demo OUT.wav VOICE RULES "PHONEMES" "NOTES"
+//
+// VOICE is 0..19; RULES is ru, en or es; PHONEMES is a phoneme string (lines
+// separated by '|'); NOTES is "MIDI:SECONDS ..." (MIDI 0 is a rest), each
+// note held for 92 % of its time. Example:
+//   singer-demo mama.wav 0 ru "MAA5MAX MIH5LAX RAA5MUW." "60:0.4 62:0.4 64:0.4 65:0.4 67:0.4 67:0.8"
+
+#include "singer/Lyrics.h"
+#include "singer/SyllableRenderer.h"
+#include "singer/Voice.h"
+
+#include <tispeech/capi.h>
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+int main (int argc, char* argv[])
+{
+    if (argc < 6)
+    {
+        std::puts ("usage: singer-demo OUT.wav VOICE ru|en|es \"PHONEMES|LINE 2\" \"MIDI:SECONDS ...\"");
+        return 2;
+    }
+    const std::string rulesName = argv[3];
+    const auto rules = rulesName == "en" ? singer::SyllableRules::English
+                     : rulesName == "es" ? singer::SyllableRules::Spanish
+                                         : singer::SyllableRules::Russian;
+    std::vector<std::string> lines;
+    std::stringstream text (argv[4]);
+    for (std::string line; std::getline (text, line, '|');)
+        lines.push_back (line);
+    const auto lyrics = singer::buildLyrics (lines, rules);
+    if (lyrics.empty())
+    {
+        std::puts ("no syllables");
+        return 1;
+    }
+
+    struct Note { int midi; double seconds; };
+    std::vector<Note> notes;
+    std::stringstream melody (argv[5]);
+    for (std::string item; melody >> item;)
+    {
+        const auto colon = item.find (':');
+        notes.push_back ({ std::atoi (item.substr (0, colon).c_str()),
+                           colon == std::string::npos ? 0.5 : std::atof (item.substr (colon + 1).c_str()) });
+    }
+
+    constexpr int rate = 44100;
+    std::array<singer::Voice, 4> voices;
+    for (auto& v : voices)
+        v.prepare (rate, 5.0);
+    singer::VoiceSettings settings;
+    settings.personality = std::atoi (argv[2]);
+    settings.f0Perturb = 0;
+
+    double total = 1.0;
+    for (const auto& n : notes)
+        total += n.seconds;
+    std::vector<float> out ((size_t) (total * rate), 0.0f);
+
+    singer::Voice* current = nullptr;
+    size_t cursor = 0;
+    int at = 0;
+    const auto renderUntil = [&] (int to) {
+        for (auto& v : voices)
+            v.render (out.data() + at, to - at, 1.0);
+        at = to;
+    };
+    for (const auto& n : notes)
+    {
+        const int noteEnd = at + (int) std::lround (n.seconds * rate);
+        if (n.midi > 0)
+        {
+            if (current != nullptr && current->isActive())
+                current->finishQuickly();
+            singer::Voice* voice = nullptr;
+            for (auto& v : voices)
+                if (! v.isActive()) { voice = &v; break; }
+            if (voice == nullptr)
+            {
+                voice = &voices[0] == current ? &voices[1] : &voices[0];
+                voice->stopNow();
+            }
+            const auto& syllable = lyrics.syllables[cursor];
+            cursor = (cursor + 1) % lyrics.syllables.size();
+            const double hz = 440.0 * std::pow (2.0, (n.midi - 69) / 12.0);
+            if (singer::renderSyllable (TISPEECH_LANG_ENGLISH, syllable.phonemes, settings, hz, true, true,
+                                        voice->syllable()) == TISPEECH_OK)
+            {
+                voice->start (0.8f, true);
+                current = voice;
+            }
+            std::printf ("%-8s %d\n", syllable.display.c_str(), n.midi);
+            renderUntil (at + (int) std::lround (n.seconds * 0.92 * rate));
+            if (current != nullptr)
+                current->release();
+        }
+        renderUntil (noteEnd);
+    }
+    renderUntil ((int) out.size());
+
+    std::ofstream file (argv[1], std::ios::binary);
+    const auto put32 = [&file] (uint32_t v) { file.write (reinterpret_cast<const char*> (&v), 4); };
+    const auto put16 = [&file] (uint16_t v) { file.write (reinterpret_cast<const char*> (&v), 2); };
+    const auto bytes = (uint32_t) (out.size() * 2);
+    file.write ("RIFF", 4); put32 (36 + bytes); file.write ("WAVEfmt ", 8);
+    put32 (16); put16 (1); put16 (1); put32 (rate); put32 (rate * 2); put16 (2); put16 (16);
+    file.write ("data", 4); put32 (bytes);
+    for (const auto s : out)
+        put16 ((uint16_t) (int16_t) std::lround (std::fmax (-1.0, std::fmin (1.0, s)) * 32767.0));
+    return 0;
+}

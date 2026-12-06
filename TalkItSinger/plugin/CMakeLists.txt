@@ -26,7 +26,7 @@ target_compile_definitions(TalkItSinger PUBLIC
 
 target_link_libraries(TalkItSinger
     PRIVATE
-        tispeech_static
+        singer
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
