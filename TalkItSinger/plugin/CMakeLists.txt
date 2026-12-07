@@ -17,7 +17,8 @@ juce_add_plugin(TalkItSinger
 
 target_sources(TalkItSinger PRIVATE
     PluginProcessor.cpp
-    PluginEditor.cpp)
+    PluginEditor.cpp
+    Y2kLook.cpp)
 
 target_compile_definitions(TalkItSinger PUBLIC
     JUCE_WEB_BROWSER=0

@@ -31,6 +31,7 @@ struct RenderedSyllable
     int nucleusStart = -1;        // -1: no nucleus (a word without a vowel, or whole text)
     int nucleusEnd = -1;
     bool diphthong = false;
+    bool open = false;            // nothing after the nucleus: the vowel can ring out
     double period = 0.0;          // of the nucleus, engine samples; 0 when unknown
     double loopStart = 0.0;       // engine samples
     double loopLength = 0.0;      // a whole number of periods; 0: no loop
@@ -41,13 +42,23 @@ struct RenderedSyllable
 };
 
 /**
- * Renders `phonemes` (one syllable, or any phoneme string) monotone at `hz`.
+ * Renders `phonemes` (one syllable, or any phoneme string) monotone at `hz`
+ * (hz <= 0: at the voice's own pitch, without a loop).
  * With `findLoop`, also measures the nucleus's period and places the loop.
  * Reuses `out`'s storage, so it does not allocate once that is large enough
  * (the engine itself still does). Returns the engine's error, or 0.
  */
 int32_t renderSyllable (uint32_t language, const std::string& phonemes, const VoiceSettings& voice,
                         double hz, bool monotone, bool findLoop, RenderedSyllable& out);
+
+/**
+ * One syllable to hold: monotone, with its loop. When the vowel is too short
+ * to loop (an unstressed vowel at a fast consonant rate lasts ~40 ms), renders
+ * it again stressed and long, and then also slowly, so a held note never
+ * falls silent.
+ */
+int32_t renderSungSyllable (uint32_t language, const std::string& phonemes, const VoiceSettings& voice, double hz,
+                            RenderedSyllable& out);
 
 /** The period of `x` near `expected` samples, measured over [from, to), or 0. */
 double measurePeriod (const float* x, int from, int to, double expected);

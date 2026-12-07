@@ -32,6 +32,10 @@ void check (bool ok, const std::string& what)
         ++failures;
         std::printf ("FAIL: %s\n", what.c_str());
     }
+    else if (std::getenv ("SINGER_VERBOSE") != nullptr)
+    {
+        std::printf ("ok: %s\n", what.c_str());
+    }
 }
 
 void checkEqual (const std::string& got, const std::string& expected, const std::string& what)
@@ -280,6 +284,118 @@ void testShortNoteAndLegato()
 }
 } // namespace
 
+/** Plays the voice for `seconds` with `e`. */
+std::vector<float> play (singer::Voice& voice, double seconds, const singer::Expression& e, int rate)
+{
+    std::vector<float> out ((size_t) (seconds * rate), 0.0f);
+    for (size_t at = 0; at < out.size(); at += 64)
+        voice.render (out.data() + at, (int) std::min<size_t> (64, out.size() - at), e);
+    return out;
+}
+
+double rms (const std::vector<float>& x, size_t from, size_t to)
+{
+    double sum = 0.0;
+    for (size_t i = from; i < to && i < x.size(); ++i)
+        sum += (double) x[i] * x[i];
+    return std::sqrt (sum / (double) std::max<size_t> (1, to - from));
+}
+
+void testExpression()
+{
+    constexpr int rate = 44100;
+    singer::VoiceSettings settings;
+    singer::Voice voice;
+    voice.prepare (rate, 5.0);
+    singer::renderSyllable (TISPEECH_LANG_ENGLISH, "MAA5", settings, 220.0, true, true, voice.syllable());
+    check (voice.syllable().open, "MAA5 is an open syllable");
+
+    // Vibrato: 50 cents at 5 Hz swings the pitch about ±50 cents.
+    singer::Expression e;
+    e.vibratoCents = 50.0;
+    e.vibratoHz = 5.0;
+    e.vibratoDelay = 0.0;
+    voice.start (singer::Articulation {});
+    auto out = play (voice, 1.5, e, rate);
+    double low = 1e9, high = -1e9;
+    for (int at = rate / 2; at + 1764 < (int) out.size(); at += 441)
+    {
+        const double c = centsOff (out, at, at + 1764, rate, 220.0);
+        low = std::min (low, c);
+        high = std::max (high, c);
+    }
+    check (high > 30.0 && high < 70.0 && low < -30.0 && low > -70.0,
+           "vibrato swings " + std::to_string ((int) low) + ".." + std::to_string ((int) high) + " cents");
+
+    // Glide: from an octave up to the note over 0.6 s.
+    singer::Articulation glide;
+    glide.glideSemitones = 12.0;
+    glide.glideSeconds = 0.6;
+    voice.start (glide);
+    out = play (voice, 1.2, singer::Expression {}, rate);
+    const double halfway = centsOff (out, (int) (0.28 * rate), (int) (0.32 * rate), rate, 220.0 * std::exp2 (0.5));
+    const double after = centsOff (out, (int) (0.9 * rate), (int) (0.95 * rate), rate, 220.0);
+    check (std::abs (halfway) < 150.0, "halfway through the glide, half an octave up (" + std::to_string ((int) halfway) + " ct)");
+    check (std::abs (after) < 10.0, "after the glide, on the note (" + std::to_string ((int) after) + " ct)");
+
+    // Ring-out: an open syllable released with 0.4 s keeps its vowel as it fades.
+    voice.start (singer::Articulation {});
+    play (voice, 0.5, singer::Expression {}, rate);
+    const auto before = play (voice, 0.05, singer::Expression {}, rate);
+    voice.release (0.4);
+    out = play (voice, 0.5, singer::Expression {}, rate);
+    check (rms (out, (size_t) (0.15 * rate), (size_t) (0.2 * rate)) > 0.3 * rms (before, 0, before.size()),
+           "0.15 s after release the vowel still sounds");
+    check (! voice.isActive(), "gone after the 0.4 s ring-out");
+
+    singer::RenderedSyllable closed;
+    singer::renderSyllable (TISPEECH_LANG_ENGLISH, "MAA5N", settings, 220.0, true, true, closed);
+    check (! closed.open, "MAA5N is closed");
+
+    // Character: the sinc kernel leaves far fewer images above the engine's band than linear, linear fewer than hold.
+    const auto roughness = [&] (singer::Interpolation how) {
+        singer::Expression x;
+        x.interpolation = how;
+        voice.start (singer::Articulation {});
+        const auto y = play (voice, 0.6, x, rate);
+        double high = 0.0, all = 0.0;
+        for (size_t i = (size_t) (0.3 * rate); i < y.size(); ++i)
+        {
+            const double d = y[i] - 2.0 * y[i - 1] + y[i - 2];
+            high += d * d;
+            all += (double) y[i] * y[i];
+        }
+        return high / all;
+    };
+    const double hold = roughness (singer::Interpolation::Hold), linear = roughness (singer::Interpolation::Linear),
+                 sinc = roughness (singer::Interpolation::Sinc);
+    check (sinc < 0.5 * linear && linear < hold,
+           "high-frequency energy: hold " + std::to_string (hold) + " > linear " + std::to_string (linear) + " > sinc "
+               + std::to_string (sinc));
+
+    // A vowel too short to loop (unstressed, fast consonants) is rendered again so it holds, in tune.
+    singer::VoiceSettings fast;
+    fast.personality = 9;
+    fast.rate = 320;
+    fast.f0Perturb = 0;
+    singer::RenderedSyllable shortVowel;
+    singer::renderSyllable (TISPEECH_LANG_ENGLISH, "CHKAX", fast, 659.26, true, true, shortVowel);
+    check (! shortVowel.hasLoop(), "CHKAX at rate 320: too short to loop as it is");
+    singer::renderSungSyllable (TISPEECH_LANG_ENGLISH, "CHKAX", fast, 659.26, voice.syllable());
+    check (voice.syllable().hasLoop(), "renderSungSyllable makes it loop");
+    voice.start (singer::Articulation {});
+    out = play (voice, 0.8, singer::Expression {}, rate);
+    const double held = centsOff (out, (int) (0.5 * rate), (int) (0.7 * rate), rate, 659.26);
+    check (voice.isHeld() && std::abs (held) < 10.0, "and hold in tune (" + std::to_string ((int) held) + " ct)");
+
+    // Whisper: no pitch to correct, still a loop.
+    singer::VoiceSettings whisper;
+    whisper.voicing = 2;
+    singer::RenderedSyllable whispered;
+    singer::renderSyllable (TISPEECH_LANG_ENGLISH, "MAA5", whisper, 220.0, true, true, whispered);
+    check (whispered.hasLoop() && whispered.pitchCorrection == 1.0, "a whisper loops, uncorrected");
+}
+
 int main (int argc, char* argv[])
 {
     const char* outDir = argc > 1 ? argv[1] : nullptr;
@@ -288,6 +404,7 @@ int main (int argc, char* argv[])
     testRussianText();
     testHeldNotes (outDir);
     testShortNoteAndLegato();
+    testExpression();
     std::printf ("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

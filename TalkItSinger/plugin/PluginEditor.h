@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Y2kLook.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -40,13 +41,44 @@ private:
     std::vector<LineLabel> labels;
 };
 
-/** Phase 2 editor: the text, the syllables it makes, how notes sing them, the voice. */
+/** A labelled knob bound to a parameter. */
+struct Knob
+{
+    Knob (TalkItSingerProcessor&, const juce::String& parameterId, const juce::String& label, const juce::String& unit,
+          juce::Component& owner);
+
+    juce::Label label;
+    juce::Slider slider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+/** A titled column of round radio buttons, like the original's Pitch quality and Vocal effort. */
+class RadioGroup final : public juce::Component
+{
+public:
+    RadioGroup (const juce::String& title, const juce::StringArray& items, std::function<void (int)> picked);
+
+    void setSelected (int index);
+    /** Room below the buttons for one more control (a checkbox), its height. */
+    juce::Rectangle<int> spare() const { return spareArea; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    juce::String title;
+    juce::OwnedArray<juce::ToggleButton> buttons;
+    std::function<void (int)> onPick;
+    juce::Rectangle<int> spareArea;
+};
+
+/** Talk It! as a singing instrument: the original program's case, personalities and controls around the lyrics. */
 class TalkItSingerEditor final : public juce::AudioProcessorEditor,
                                  private juce::Timer
 {
 public:
     explicit TalkItSingerEditor (TalkItSingerProcessor&);
-    ~TalkItSingerEditor() override = default;
+    ~TalkItSingerEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -55,27 +87,47 @@ private:
     void timerCallback() override;
     void applyText();
     void layOutLyrics();
+    int choiceIndex (const juce::String& id) const;
+    void setChoice (const juce::String& id, int index);
 
     TalkItSingerProcessor& singer;
+    y2k::Look look; // before the components that use it
 
-    juce::Label title;
+    std::array<juce::TextButton, 20> personalities;
+    y2k::ArrowButton speedUp { true }, speedDown { false };
+    RadioGroup language, effort, play, character;
+    juce::ToggleButton naturalButton { "Natural intonation" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> naturalAttachment;
+    juce::ComboBox presetBox, sourceBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> sourceAttachment;
+
     juce::TextEditor textEditor;
     LyricsView lyricsView { singer };
     juce::Viewport lyricsViewport;
-    juce::ComboBox modeBox, playBox, voiceBox;
-    juce::ToggleButton naturalButton { "Natural intonation" };
-    juce::Slider releaseSlider, gainSlider;
-    juce::Label modeLabel, playLabel, voiceLabel, releaseLabel, gainLabel, statusLabel, helpLabel;
+    juce::Label statusLabel, helpLabel;
+    y2k::TalkButton talkButton;
+    juce::TextButton stopButton { "Stop" };
+
+    Knob attack { singer, "attack", "Attack", " ms", *this };
+    Knob release { singer, "release", "Release", " ms", *this };
+    Knob glide { singer, "glide", "Glide", " ms", *this };
+    Knob bendRange { singer, "bendRange", "Bend", " st", *this };
+    Knob velocity { singer, "velocity", "Velocity", " %", *this };
+    Knob vibratoDepth { singer, "vibratoDepth", "Depth", " ct", *this };
+    Knob vibratoRate { singer, "vibratoRate", "Rate", " Hz", *this };
+    Knob vibratoDelay { singer, "vibratoDelay", "Delay", " ms", *this };
+    Knob gain { singer, "gain", "Gain", " dB", *this };
+
+    // Laid out in resized(), drawn in paint().
+    juce::Rectangle<float> caseArea, personalityPanel, optionsPanel, textPanel, knobPanel;
+    juce::Rectangle<float> noteDisplay, speedDisplay;
+    juce::Rectangle<float> personalityHeading, noteHeading, speedHeading, presetHeading, sourceHeading, textHeading;
+    juce::Rectangle<float> notesHeading, vibratoHeading, outputHeading;
+    juce::String noteText, speedText;
+    int shownProgram = -1;
 
     bool textPending = false;
     juce::uint32 textChangedAt = 0;
-
-    using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<ComboAttachment> playAttachment, voiceAttachment;
-    std::unique_ptr<ButtonAttachment> naturalAttachment;
-    std::unique_ptr<SliderAttachment> releaseAttachment, gainAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TalkItSingerEditor)
 };

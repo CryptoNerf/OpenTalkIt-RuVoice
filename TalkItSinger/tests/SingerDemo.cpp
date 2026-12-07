@@ -3,7 +3,7 @@
 //
 //   singer-demo OUT.wav VOICE RULES "PHONEMES" "NOTES"
 //
-// VOICE is 0..19; RULES is ru, en or es and PHONEMES a phoneme string, or
+// VOICE is 0..19, or VOICE:RATE[:VOICING] (speaking rate, 0 normal 1 breathy 2 whispered); RULES is ru, en or es and PHONEMES a phoneme string, or
 // RULES is "text" and PHONEMES Russian text (lines separated by '|'); NOTES is "MIDI:SECONDS ..." (MIDI 0 is a rest), each
 // note held for 92 % of its time. Example:
 //   singer-demo mama.wav 0 ru "MAA5MAX MIH5LAX RAA5MUW." "60:0.4 62:0.4 64:0.4 65:0.4 67:0.4 67:0.8"
@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -67,6 +68,13 @@ int main (int argc, char* argv[])
         v.prepare (rate, 5.0);
     singer::VoiceSettings settings;
     settings.personality = std::atoi (argv[2]);
+    // "11:225:2": voice 11, the engine's rate 225 (-1: the voice's own), whispered (1 breathy).
+    if (const char* colon = std::strchr (argv[2], ':'))
+    {
+        settings.rate = std::atoi (colon + 1);
+        if (const char* second = std::strchr (colon + 1, ':'))
+            settings.voicing = std::atoi (second + 1);
+    }
     settings.f0Perturb = 0;
 
     double total = 1.0;
@@ -100,13 +108,16 @@ int main (int argc, char* argv[])
             const auto& syllable = lyrics.syllables[cursor];
             cursor = (cursor + 1) % lyrics.syllables.size();
             const double hz = 440.0 * std::pow (2.0, (n.midi - 69) / 12.0);
-            if (singer::renderSyllable (TISPEECH_LANG_ENGLISH, syllable.phonemes, settings, hz, true, true,
-                                        voice->syllable()) == TISPEECH_OK)
+            if (singer::renderSungSyllable (TISPEECH_LANG_ENGLISH, syllable.phonemes, settings, hz,
+                                            voice->syllable()) == TISPEECH_OK)
             {
                 voice->start (0.8f, true);
                 current = voice;
             }
-            std::printf ("%-8s %d\n", syllable.display.c_str(), n.midi);
+            const auto& r = voice->syllable();
+            std::printf ("%-8s %d  %s: start %d nucleus %d..%d end %d period %.3f (expected %.3f) corr %.4f loop %.1f+%.1f\n",
+                         syllable.display.c_str(), n.midi, syllable.phonemes.c_str(), r.start, r.nucleusStart, r.nucleusEnd,
+                         r.end, r.period, singer::engineRate / std::lround (hz), r.pitchCorrection, r.loopStart, r.loopLength);
             renderUntil (at + (int) std::lround (n.seconds * 0.92 * rate));
             if (current != nullptr)
                 current->release();

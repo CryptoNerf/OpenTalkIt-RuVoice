@@ -83,7 +83,13 @@ double measurePeriod (const float* x, int from, int to, double expected)
     if (span - hi - 2 < (int) coarse)
         return coarse;
     const double fine = bestLag (x, from, span - hi - 2, lo, hi) / m;
-    return fine > 0.0 ? fine : coarse;
+    // Far apart, the two windows may hold a vowel still changing its colour
+    // (a short vowel after L at a fast rate), which pulls the lag: then the
+    // fine period disagrees with the coarse one by more than the coarse one's
+    // own error, half a sample over m1 periods, and the coarse one is kept.
+    if (fine <= 0.0 || std::abs (fine - coarse) * m1 > 0.5)
+        return coarse;
+    return fine;
 }
 
 int32_t renderSyllable (uint32_t language, const std::string& phonemes, const VoiceSettings& voice,
@@ -92,11 +98,13 @@ int32_t renderSyllable (uint32_t language, const std::string& phonemes, const Vo
     out.start = out.end = 0;
     out.nucleusStart = out.nucleusEnd = -1;
     out.diphthong = false;
+    out.open = false;
     out.period = out.loopStart = out.loopLength = out.crossfade = 0.0;
     out.pitchCorrection = 1.0;
     out.samples.clear();
 
-    const int pitch = (int) std::clamp (std::lround (hz), 10L, 2000L);
+    // hz <= 0: the voice's own pitch, as Talk It! speaks.
+    const int pitch = hz <= 0.0 ? -1 : (int) std::clamp (std::lround (hz), 10L, 2000L);
     const tispeech_voice_options options { std::clamp (voice.personality, 0, 19), pitch, voice.rate, voice.voicing,
                                            monotone ? f0Monotone : f0Natural, -1, voice.f0Perturb,
                                            voice.vowelFactor, voice.glottalSource };
@@ -139,18 +147,24 @@ int32_t renderSyllable (uint32_t language, const std::string& phonemes, const Vo
             out.nucleusStart = e.sample;
             out.diphthong = isDiphthongCode (e.value);
             out.nucleusEnd = end;
+            out.open = true;
+            bool first = true;
             for (int j = i + 1; j < eventCount; ++j)
                 if (events[j].code == TISPEECH_EVENT_PHONEME)
                 {
-                    out.nucleusEnd = std::min (end, (int) events[j].sample);
-                    break;
+                    if (first)
+                        out.nucleusEnd = std::min (end, (int) events[j].sample);
+                    first = false;
+                    // Silence (27) and pauses (4) are not a coda.
+                    if (events[j].value != 27 && events[j].value != 4)
+                        out.open = false;
                 }
         }
     }
     tispeech_free_events (events);
     out.start = std::clamp (std::min (firstSound, firstEvent < 0 ? firstSound : firstEvent - 3 * frame), 0, end);
 
-    if (! findLoop || out.nucleusStart < 0 || out.nucleusEnd <= out.nucleusStart)
+    if (! findLoop || pitch < 0 || out.nucleusStart < 0 || out.nucleusEnd <= out.nucleusStart)
         return TISPEECH_OK;
 
     const double length = out.nucleusEnd - out.nucleusStart;
@@ -158,13 +172,16 @@ int32_t renderSyllable (uint32_t language, const std::string& phonemes, const Vo
     // Measure where the vowel is steady, then loop there.
     const double from = out.nucleusStart + length * (out.diphthong ? 0.10 : 0.25);
     const double to = out.nucleusStart + length * (out.diphthong ? 0.45 : 0.85);
-    out.period = measurePeriod (out.samples.data(), (int) from, (int) to, expected);
+    // A whisper has no pitch; whatever period the search found would be noise.
+    out.period = voice.voicing == 2 ? 0.0 : measurePeriod (out.samples.data(), (int) from, (int) to, expected);
     if (out.period <= 0.0)
     {
         // No clear period (a whispered or breathy voice): loop the middle as
-        // it is, with a longer crossfade, and leave the pitch as rendered.
+        // it is, with a longer crossfade, and leave the pitch as rendered. A
+        // whisper has no pitch a short loop could spoil; a voice does, so it
+        // needs a longer middle (renderSungSyllable renders it again longer).
         out.crossfade = std::min (220.0, (to - from) / 4.0);
-        if (to - from - out.crossfade >= 4.0 * out.crossfade)
+        if (to - from - out.crossfade >= (voice.voicing == 2 ? 2.0 : 4.0) * out.crossfade)
         {
             out.loopStart = from;
             out.loopLength = to - from - out.crossfade;
@@ -181,5 +198,57 @@ int32_t renderSyllable (uint32_t language, const std::string& phonemes, const Vo
     out.loopStart = from;
     out.loopLength = periods * out.period;
     return TISPEECH_OK;
+}
+namespace
+{
+/** The phonemes with their first vowel stressed (AX as AH), or empty when it already is (or there is none). */
+std::string stressFirstVowel (const std::string& phonemes)
+{
+    std::string out;
+    bool done = false;
+    size_t at = 0;
+    while (at < phonemes.size())
+    {
+        const auto space = phonemes.find (' ', at);
+        const auto token = phonemes.substr (at, space == std::string::npos ? std::string::npos : space - at);
+        at = space == std::string::npos ? phonemes.size() : space + 1;
+        auto parsed = parsePhonemeWord (token);
+        if (! done && parsed)
+            for (auto& p : *parsed)
+                if (isVowel (p.name))
+                {
+                    if (p.stress != 0)
+                        return {};
+                    p.stress = '5';
+                    // The schwa stays short even stressed; AH is the nearest vowel that lasts.
+                    if (p.name == "AX")
+                        p.name = "AH";
+                    done = true;
+                    break;
+                }
+        out += (out.empty() ? "" : " ") + (parsed ? writePhonemes (*parsed) : token);
+    }
+    return done ? out : std::string();
+}
+} // namespace
+
+int32_t renderSungSyllable (uint32_t language, const std::string& phonemes, const VoiceSettings& voice, double hz,
+                            RenderedSyllable& out)
+{
+    auto rc = renderSyllable (language, phonemes, voice, hz, true, true, out);
+    if (rc != 0 || out.hasLoop() || out.nucleusStart < 0)
+        return rc;
+
+    // Too short to hold: stressed, a stressed vowel lasts longer, and the
+    // vowel factor stretches it further (the schwa AX ignores it).
+    auto longer = voice;
+    longer.vowelFactor = 800;
+    const auto stressed = stressFirstVowel (phonemes);
+    const auto& again = stressed.empty() ? phonemes : stressed;
+    rc = renderSyllable (language, again, longer, hz, true, true, out);
+    if (rc != 0 || out.hasLoop() || (voice.rate >= 0 && voice.rate <= 75))
+        return rc;
+    longer.rate = 75; // slow: everything, the vowel too, lasts longer
+    return renderSyllable (language, again, longer, hz, true, true, out);
 }
 } // namespace singer

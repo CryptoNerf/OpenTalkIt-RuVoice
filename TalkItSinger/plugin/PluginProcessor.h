@@ -55,10 +55,11 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.5; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    /** Factory presets: they set every parameter, not the text. */
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return program; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -73,6 +74,11 @@ public:
     /** Message thread: the lyrics as last set. */
     std::shared_ptr<const Score> getScore() const { return messageScore; }
 
+    /** The note sounding now (for the display), or -1. */
+    int getSoundingNote() const { return soundingNote.load(); }
+    /** Any thread: "Talk It!" speaks the whole text in the voice's own pitch, as the original program did; false stops it. */
+    void requestTalk (bool start) { talkRequest.store (start ? 1 : 2); }
+
     /** The syllable the next note sings. */
     int getCursor() const { return cursor.load(); }
     /** Any thread: the next note sings syllable `index`. */
@@ -81,11 +87,15 @@ public:
     juce::AudioProcessorValueTreeState parameters;
 
     static const juce::StringArray voiceNames;
+    /** The engine's rate for each "Consonants" choice; -1 keeps the voice's own. */
+    static constexpr int consonantRates[] = { -1, 75, 150, 225, 320 };
 
 private:
     void noteOn (int note, float velocity);
     void noteOff (int note);
     void allNotesOff();
+    void talk();
+    singer::VoiceSettings voiceSettings() const;
     singer::Voice* freeVoice();
 
     // Message thread.
@@ -99,6 +109,8 @@ private:
     std::shared_ptr<const Score> score;
     std::atomic<int> cursor { 0 };
     std::atomic<int> requestedCursor { -1 };
+    std::atomic<int> soundingNote { -1 };
+    std::atomic<int> talkRequest { 0 }; // 1 talk, 2 stop
 
     // Audio thread.
     std::array<singer::Voice, 4> voices;
@@ -106,7 +118,10 @@ private:
     int currentNote = -1;
     bool currentIsWholeText = false;
     double hostRate = 44100.0;
-    double pitchBend = 1.0;
+    double pitchBend = 0.0;     // the wheel's position, -1..1
+    double modWheel = 0.0;      // 0..1
+    double currentHz = 0.0;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothedGain { 1.0f };
     bool wasPlaying = false;
     double lastPpq = 0.0;
 
@@ -115,6 +130,18 @@ private:
     std::atomic<float>* naturalParameter = nullptr;
     std::atomic<float>* releaseParameter = nullptr;
     std::atomic<float>* gainParameter = nullptr;
+    std::atomic<float>* effortParameter = nullptr;
+    std::atomic<float>* sourceParameter = nullptr;
+    std::atomic<float>* consonantsParameter = nullptr;
+    std::atomic<float>* attackParameter = nullptr;
+    std::atomic<float>* glideParameter = nullptr;
+    std::atomic<float>* bendRangeParameter = nullptr;
+    std::atomic<float>* velocityParameter = nullptr;
+    std::atomic<float>* vibratoDepthParameter = nullptr;
+    std::atomic<float>* vibratoRateParameter = nullptr;
+    std::atomic<float>* vibratoDelayParameter = nullptr;
+    std::atomic<float>* characterParameter = nullptr;
+    int program = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TalkItSingerProcessor)
 };
