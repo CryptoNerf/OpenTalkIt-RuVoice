@@ -1,5 +1,7 @@
 #include "singer/Lyrics.h"
 
+#include "Utf8.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -158,77 +160,231 @@ std::vector<Syllable> syllabifyWord (const std::vector<Phoneme>& word, SyllableR
     return out;
 }
 
+namespace
+{
+/** A line's words: runs of name characters; punctuation and spaces separate them. */
+std::vector<std::vector<Phoneme>> phonemeWords (const std::string& line, std::vector<std::string>& problems)
+{
+    std::vector<std::vector<Phoneme>> words;
+    std::string current;
+    const auto flush = [&] {
+        if (current.empty())
+            return;
+        if (auto parsed = parsePhonemeWord (current))
+        {
+            std::erase_if (*parsed, [] (const Phoneme& p) { return p.name == "@w"; });
+            if (! parsed->empty())
+                words.push_back (std::move (*parsed));
+        }
+        else
+        {
+            problems.push_back (current);
+        }
+        current.clear();
+    };
+    for (size_t i = 0; i < line.size(); ++i)
+    {
+        const char c = line[i];
+        const bool nameCharacter = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '~'
+                                || (c == '@' && i + 1 < line.size() && line[i + 1] == 'w')
+                                || (c == 'w' && i > 0 && line[i - 1] == '@');
+        if (nameCharacter)
+            current += c;
+        else
+            flush();
+    }
+    flush();
+    return words;
+}
+
+struct Item
+{
+    std::vector<Phoneme> phonemes;
+    std::string spelling; // empty: shown as phonemes
+};
+
+/** How a word without a vowel is shown when it joins its neighbour. */
+std::string shown (const Item& item)
+{
+    if (item.spelling.empty())
+        return lower (writePhonemes (item.phonemes));
+    std::string out;
+    for (const char c : item.spelling)
+        if (c != '+')
+            out += c;
+    return out;
+}
+
+void addLine (Lyrics& lyrics, const std::vector<Item>& items, SyllableRules rules, int& lineNumber)
+{
+    std::vector<Syllable> syllables;
+    std::vector<Phoneme> pending; // words without a vowel, waiting for the next word
+    std::string pendingText;
+    bool pendingSpelled = false; // shown as letters, apart from the word it joins
+    bool lastSpelled = false;
+    for (const auto& item : items)
+    {
+        const bool hasVowel = std::any_of (item.phonemes.begin(), item.phonemes.end(),
+                                           [] (const Phoneme& p) { return isVowel (p.name); });
+        if (! hasVowel)
+        {
+            pending.insert (pending.end(), item.phonemes.begin(), item.phonemes.end());
+            pendingText += (pendingText.empty() ? "" : " ") + shown (item);
+            pendingSpelled = pendingSpelled || ! item.spelling.empty();
+            continue;
+        }
+        auto word = pending;
+        word.insert (word.end(), item.phonemes.begin(), item.phonemes.end());
+        auto parts = syllabifyWord (word, rules);
+        const auto letters = item.spelling.empty() ? std::vector<std::string>() : splitSpelling (item.spelling, parts.size());
+        lastSpelled = ! letters.empty();
+        if (lastSpelled)
+        {
+            for (size_t k = 0; k < parts.size(); ++k)
+                parts[k].display = letters[k];
+            if (! pendingText.empty())
+                parts[0].display = pendingText + " " + parts[0].display;
+        }
+        else if (pendingSpelled)
+        {
+            // The word's own first syllable, without the joined word's phonemes.
+            parts[0].display = pendingText + " " + syllabifyWord (item.phonemes, rules)[0].display;
+        }
+        pending.clear();
+        pendingText.clear();
+        pendingSpelled = false;
+        for (auto& s : parts)
+            syllables.push_back (std::move (s));
+    }
+    if (! pending.empty() && ! syllables.empty())
+    {
+        auto& last = syllables.back();
+        const auto display = last.display;
+        last.coda.insert (last.coda.end(), pending.begin(), pending.end());
+        finish (last);
+        if (lastSpelled || pendingSpelled)
+            last.display = display + " " + pendingText;
+    }
+
+    if (syllables.empty())
+        return;
+    lyrics.lineStarts.push_back ((int) lyrics.syllables.size());
+    for (auto& s : syllables)
+    {
+        s.line = lineNumber;
+        lyrics.syllables.push_back (std::move (s));
+    }
+    ++lineNumber;
+}
+
+bool isRussianVowel (char32_t c)
+{
+    return std::u32string_view (U"аеёиоуыэюя").find (c) != std::u32string_view::npos;
+}
+
+bool isRussianSonorant (char32_t c)
+{
+    return c == U'л' || c == U'м' || c == U'н' || c == U'р' || c == U'й';
+}
+
+bool isSign (char32_t c)
+{
+    return c == U'ь' || c == U'ъ';
+}
+
+bool isLetter (char32_t c)
+{
+    return (c >= U'а' && c <= U'я') || c == U'ё' || (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z')
+        || (c >= U'А' && c <= U'Я') || c == U'Ё';
+}
+} // namespace
+
+std::vector<std::string> splitSpelling (const std::string& spelling, size_t count)
+{
+    std::u32string text, letters;
+    if (count == 0 || ! utf8::decode (spelling, text))
+        return {};
+    int stress = -1;
+    for (const auto c : text)
+    {
+        if (c == U'+')
+            stress = (int) letters.size();
+        else if (isLetter (c))
+            letters += c;
+    }
+    std::vector<size_t> vowels;
+    for (size_t i = 0; i < letters.size(); ++i)
+        if (isRussianVowel (letters[i]))
+            vowels.push_back (i);
+    if (vowels.size() != count)
+        return {};
+
+    // Open syllables, as syllabifyWord's Russian rules: the consonants between
+    // two vowels start the next syllable, except a sonorant before another
+    // consonant ("кар-та", "чай-ник"); ь and ъ stay with the letter before them.
+    std::vector<size_t> starts { 0 };
+    for (size_t k = 0; k + 1 < vowels.size(); ++k)
+    {
+        std::vector<size_t> consonants;
+        for (size_t i = vowels[k] + 1; i < vowels[k + 1]; ++i)
+            if (! isSign (letters[i]))
+                consonants.push_back (i);
+        size_t split = vowels[k] + 1;
+        if (consonants.size() >= 2 && isRussianSonorant (letters[consonants[0]]))
+        {
+            split = consonants[0] + 1;
+            while (split < vowels[k + 1] && isSign (letters[split]))
+                ++split;
+        }
+        starts.push_back (split);
+    }
+
+    std::vector<std::string> parts;
+    for (size_t k = 0; k < starts.size(); ++k)
+    {
+        const auto end = k + 1 < starts.size() ? starts[k + 1] : letters.size();
+        std::u32string part;
+        for (size_t i = starts[k]; i < end; ++i)
+        {
+            part += letters[i];
+            // The stress, where the word has a choice and ё does not show it.
+            if ((int) i == stress && count > 1 && isRussianVowel (letters[i]) && letters[i] != U'ё')
+                part += U'́';
+        }
+        parts.push_back (utf8::encode (part));
+    }
+    return parts;
+}
+
 Lyrics buildLyrics (const std::vector<std::string>& phonemeLines, SyllableRules rules)
 {
     Lyrics lyrics;
     int lineNumber = 0;
     for (const auto& line : phonemeLines)
     {
-        // Words: runs of name characters. Punctuation and spaces separate them.
-        std::vector<std::vector<Phoneme>> words;
-        std::string current;
-        const auto flush = [&] {
-            if (current.empty())
-                return;
-            if (auto parsed = parsePhonemeWord (current))
-            {
-                std::erase_if (*parsed, [] (const Phoneme& p) { return p.name == "@w"; });
-                if (! parsed->empty())
-                    words.push_back (std::move (*parsed));
-            }
-            else
-            {
-                lyrics.problems.push_back (current);
-            }
-            current.clear();
-        };
-        for (size_t i = 0; i < line.size(); ++i)
-        {
-            const char c = line[i];
-            const bool nameCharacter = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '~'
-                                    || (c == '@' && i + 1 < line.size() && line[i + 1] == 'w')
-                                    || (c == 'w' && i > 0 && line[i - 1] == '@');
-            if (nameCharacter)
-                current += c;
-            else
-                flush();
-        }
-        flush();
+        std::vector<Item> items;
+        for (auto& word : phonemeWords (line, lyrics.problems))
+            items.push_back ({ std::move (word), {} });
+        addLine (lyrics, items, rules, lineNumber);
+    }
+    return lyrics;
+}
 
-        std::vector<Syllable> syllables;
-        std::vector<Phoneme> pending; // a word without a vowel, waiting for the next word
-        for (auto& word : words)
+Lyrics buildLyrics (const std::vector<std::vector<LyricWord>>& lines, SyllableRules rules)
+{
+    Lyrics lyrics;
+    int lineNumber = 0;
+    for (const auto& line : lines)
+    {
+        std::vector<Item> items;
+        for (const auto& word : line)
         {
-            const bool hasVowel = std::any_of (word.begin(), word.end(), [] (const Phoneme& p) { return isVowel (p.name); });
-            if (! hasVowel)
-            {
-                pending.insert (pending.end(), word.begin(), word.end());
-                continue;
-            }
-            if (! pending.empty())
-            {
-                word.insert (word.begin(), pending.begin(), pending.end());
-                pending.clear();
-            }
-            for (auto& s : syllabifyWord (word, rules))
-                syllables.push_back (std::move (s));
+            auto words = phonemeWords (word.phonemes, lyrics.problems);
+            const bool one = words.size() == 1;
+            for (auto& w : words)
+                items.push_back ({ std::move (w), one ? word.spelling : std::string() });
         }
-        if (! pending.empty() && ! syllables.empty())
-        {
-            auto& last = syllables.back();
-            last.coda.insert (last.coda.end(), pending.begin(), pending.end());
-            finish (last);
-        }
-
-        if (syllables.empty())
-            continue;
-        lyrics.lineStarts.push_back ((int) lyrics.syllables.size());
-        for (auto& s : syllables)
-        {
-            s.line = lineNumber;
-            lyrics.syllables.push_back (std::move (s));
-        }
-        ++lineNumber;
+        addLine (lyrics, items, rules, lineNumber);
     }
     return lyrics;
 }

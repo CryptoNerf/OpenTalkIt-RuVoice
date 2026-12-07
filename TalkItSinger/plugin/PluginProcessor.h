@@ -11,17 +11,19 @@
 #include <string>
 
 /**
- * TalkIt Singer (docs/ARCHITECTURE.md). Phase 2: every MIDI note sings the
- * next syllable of the lyrics at the note's pitch, its vowel held while the
- * note is down; "Whole text" mode keeps phase 0's behaviour (each note speaks
- * all of it). Monophonic, last note wins. The text is English or Spanish (the
- * engine's own front ends) or SoftVoice phonemes, which is how Russian can be
- * sung before the C++ port: paste the "phonemes:" line rusay prints.
+ * TalkIt Singer (docs/ARCHITECTURE.md). Every MIDI note sings the next
+ * syllable of the lyrics at the note's pitch, its vowel held while the note is
+ * down; "Whole text" mode keeps phase 0's behaviour (each note speaks all of
+ * it). Monophonic, last note wins. The text is Russian (ruvoice, the C++ port
+ * of TiSpeech.Russian, sung with the English data), English or Spanish (the
+ * engine's own front ends), or SoftVoice phonemes.
  */
 class TalkItSingerProcessor final : public juce::AudioProcessor
 {
 public:
-    enum class TextMode { English = 0, Spanish = 1, Phonemes = 2 };
+    /** Saved in the state by number: add new ones at the end. */
+    enum class TextMode { English = 0, Spanish = 1, Phonemes = 2, Russian = 3 };
+    static constexpr int textModeCount = 4;
     enum class PlayMode { Syllables = 0, WholeText = 1 };
 
     /** What the notes sing: the lyrics, and the whole text for "Whole text" mode. */
@@ -88,7 +90,7 @@ private:
 
     // Message thread.
     juce::String text;
-    TextMode textMode = TextMode::English;
+    TextMode textMode = TextMode::Russian;
     juce::String status;
     std::shared_ptr<const Score> messageScore;
 

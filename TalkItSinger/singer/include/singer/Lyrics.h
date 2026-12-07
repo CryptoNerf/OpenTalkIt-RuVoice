@@ -30,7 +30,7 @@ struct Syllable
     Phoneme nucleus;             // empty name when the syllable has no vowel
     std::vector<Phoneme> coda;
     std::string phonemes;        // what the engine renders: onset, nucleus, coda as one word
-    std::string display;         // for the editor: lower case, no stress digits
+    std::string display;         // for the editor, UTF-8: the letters, or the phonemes in lower case
     int line = 0;
     bool startsWord = false;
 };
@@ -53,4 +53,23 @@ std::vector<Syllable> syllabifyWord (const std::vector<Phoneme>& word, SyllableR
  * before it at the end of a line.
  */
 Lyrics buildLyrics (const std::vector<std::string>& phonemeLines, SyllableRules rules);
+
+/** One word of a line: its phonemes, and how it is written. */
+struct LyricWord
+{
+    std::string phonemes;
+    /** UTF-8, lower case, '+' before the stressed vowel ("ёл+очка"); empty to show the phonemes. */
+    std::string spelling;
+};
+
+/**
+ * As above, from words a front end has already split (ruvoice). A word's
+ * letters are split into its syllables by the Russian rules, the stressed
+ * vowel marked with an acute accent; when its vowel letters and syllables do
+ * not pair up, the syllables show its phonemes instead.
+ */
+Lyrics buildLyrics (const std::vector<std::vector<LyricWord>>& lines, SyllableRules rules);
+
+/** A Russian word's letters split into `count` syllables, or empty when its vowels are not `count`. */
+std::vector<std::string> splitSpelling (const std::string& spelling, size_t count);
 } // namespace singer

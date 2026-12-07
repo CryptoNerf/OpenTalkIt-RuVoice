@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- dumpgolden: the front end's output for each line of a corpus, the
+       reference TalkItSinger's C++ port (ruvoice) is compared against
+       (TalkItSinger/tests/ruvoice-parity.sh). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>dumpgolden</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\TiSpeech.Russian.csproj" />
+  </ItemGroup>
+
+</Project>

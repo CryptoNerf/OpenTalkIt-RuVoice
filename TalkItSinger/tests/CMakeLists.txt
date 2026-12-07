@@ -28,3 +28,12 @@ add_test(NAME singer COMMAND SingerTests)
 add_executable(SingerDemo SingerDemo.cpp)
 set_target_properties(SingerDemo PROPERTIES OUTPUT_NAME singer-demo)
 target_link_libraries(SingerDemo PRIVATE singer)
+
+# ruvoice-check: the C++ Russian front end against the C# one (RuVoiceCheck.cpp,
+# ruvoice-parity.sh). ctest checks the dictionaries and a committed sample.
+add_executable(RuVoiceCheck RuVoiceCheck.cpp)
+set_target_properties(RuVoiceCheck PROPERTIES OUTPUT_NAME ruvoice-check)
+target_include_directories(RuVoiceCheck PRIVATE ../ruvoice/src)
+target_link_libraries(RuVoiceCheck PRIVATE singer)
+add_test(NAME ruvoice-selftest COMMAND RuVoiceCheck selftest)
+add_test(NAME ruvoice-golden COMMAND RuVoiceCheck compare "${CMAKE_CURRENT_SOURCE_DIR}/data/ruvoice-golden.tsv")

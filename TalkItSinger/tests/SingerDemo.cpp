@@ -3,12 +3,14 @@
 //
 //   singer-demo OUT.wav VOICE RULES "PHONEMES" "NOTES"
 //
-// VOICE is 0..19; RULES is ru, en or es; PHONEMES is a phoneme string (lines
-// separated by '|'); NOTES is "MIDI:SECONDS ..." (MIDI 0 is a rest), each
+// VOICE is 0..19; RULES is ru, en or es and PHONEMES a phoneme string, or
+// RULES is "text" and PHONEMES Russian text (lines separated by '|'); NOTES is "MIDI:SECONDS ..." (MIDI 0 is a rest), each
 // note held for 92 % of its time. Example:
 //   singer-demo mama.wav 0 ru "MAA5MAX MIH5LAX RAA5MUW." "60:0.4 62:0.4 64:0.4 65:0.4 67:0.4 67:0.8"
+//   singer-demo mama.wav 0 text "Мама мыла раму." "60:0.4 62:0.4 64:0.4 65:0.4 67:0.4 67:0.8"
 
 #include "singer/Lyrics.h"
+#include "singer/RussianText.h"
 #include "singer/SyllableRenderer.h"
 #include "singer/Voice.h"
 
@@ -27,7 +29,7 @@ int main (int argc, char* argv[])
 {
     if (argc < 6)
     {
-        std::puts ("usage: singer-demo OUT.wav VOICE ru|en|es \"PHONEMES|LINE 2\" \"MIDI:SECONDS ...\"");
+        std::puts ("usage: singer-demo OUT.wav VOICE ru|en|es|text \"PHONEMES|LINE 2\" \"MIDI:SECONDS ...\"");
         return 2;
     }
     const std::string rulesName = argv[3];
@@ -38,7 +40,11 @@ int main (int argc, char* argv[])
     std::stringstream text (argv[4]);
     for (std::string line; std::getline (text, line, '|');)
         lines.push_back (line);
-    const auto lyrics = singer::buildLyrics (lines, rules);
+    const auto lyrics = rulesName == "text" ? singer::buildLyrics (singer::readRussian (lines).lines, rules)
+                                            : singer::buildLyrics (lines, rules);
+    for (size_t i = 0; i < lyrics.syllables.size(); ++i)
+        std::printf ("%s%s", i == 0 ? "" : lyrics.syllables[i].startsWord ? " " : "-", lyrics.syllables[i].display.c_str());
+    std::puts ("");
     if (lyrics.empty())
     {
         std::puts ("no syllables");

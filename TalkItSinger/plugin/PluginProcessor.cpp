@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include "singer/RussianText.h"
 #include "singer/SyllableRenderer.h"
 
 #include <tispeech/capi.h>
@@ -44,6 +45,35 @@ int32_t textToPhonemes (uint32_t language, const juce::String& line, std::string
         out = buffer.data();
     return rc;
 }
+/** The front end's warnings, short: guessed stress and homographs are where a '+' may be wanted. */
+juce::String russianNotes (const std::vector<std::string>& warnings)
+{
+    const auto collect = [&] (const char* prefix) {
+        juce::StringArray words;
+        const auto p = juce::String::fromUTF8 (prefix);
+        for (const auto& w : warnings)
+        {
+            const auto warning = juce::String::fromUTF8 (w.c_str());
+            if (warning.startsWith (p))
+                words.addIfNotAlreadyThere (warning.fromFirstOccurrenceOf (p, false, false).upToFirstOccurrenceOf (" (", false, false));
+        }
+        if (words.size() > 6)
+        {
+            const auto more = words.size() - 6;
+            words.removeRange (6, more);
+            words.add (juce::String::fromUTF8 ("ещё ") + juce::String (more));
+        }
+        return words.joinIntoString (", ");
+    };
+    juce::StringArray parts;
+    if (const auto guessed = collect ("Ударение угадано: "); guessed.isNotEmpty())
+        parts.add (juce::String::fromUTF8 ("Ударение угадано: ") + guessed + ".");
+    if (const auto homographs = collect ("Омограф: "); homographs.isNotEmpty())
+        parts.add (juce::String::fromUTF8 ("Омографы: ") + homographs + ".");
+    if (const auto latin = collect ("Латиница пропущена: "); latin.isNotEmpty())
+        parts.add (juce::String::fromUTF8 ("Латиница пропущена: ") + latin + ".");
+    return parts.joinIntoString (" ");
+}
 } // namespace
 
 const juce::StringArray TalkItSingerProcessor::voiceNames {
@@ -63,7 +93,7 @@ TalkItSingerProcessor::TalkItSingerProcessor()
     gainParameter = parameters.getRawParameterValue ("gain");
     for (auto& voice : voices)
         voice.prepare (hostRate, 30.0);
-    setText ("La la la, I can sing.", TextMode::English);
+    setText (juce::String::fromUTF8 ("В лесу родилась ёлочка,\nВ лесу она росла."), TextMode::Russian);
 }
 
 bool TalkItSingerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -93,7 +123,21 @@ void TalkItSingerProcessor::setText (const juce::String& newText, TextMode mode)
     next->language = mode == TextMode::Spanish ? TISPEECH_LANG_SPANISH : TISPEECH_LANG_ENGLISH;
     std::vector<std::string> lines;
     juce::StringArray problems;
-    for (const auto& raw : juce::StringArray::fromLines (newText))
+    juce::String notes;
+    if (mode == TextMode::Russian)
+    {
+        std::vector<std::string> textLines;
+        for (const auto& raw : juce::StringArray::fromLines (newText))
+            if (const auto line = raw.trim(); line.isNotEmpty())
+                textLines.push_back (line.toStdString());
+        auto russian = singer::readRussian (textLines);
+        next->lyrics = singer::buildLyrics (russian.lines, singer::SyllableRules::Russian);
+        lines = std::move (russian.phonemeLines);
+        for (const auto& problem : russian.problems)
+            problems.add (juce::String::fromUTF8 (problem.c_str()));
+        notes = russianNotes (russian.warnings);
+    }
+    for (const auto& raw : juce::StringArray::fromLines (mode == TextMode::Russian ? juce::String() : newText))
     {
         const auto line = raw.trim();
         if (line.isEmpty())
@@ -117,11 +161,12 @@ void TalkItSingerProcessor::setText (const juce::String& newText, TextMode mode)
     const auto rules = mode == TextMode::English   ? singer::SyllableRules::English
                      : mode == TextMode::Spanish   ? singer::SyllableRules::Spanish
                                                    : singer::SyllableRules::Russian;
-    next->lyrics = singer::buildLyrics (lines, rules);
+    if (mode != TextMode::Russian)
+        next->lyrics = singer::buildLyrics (lines, rules);
     for (const auto& line : lines)
         next->wholeText += (next->wholeText.empty() ? "" : " ") + line;
     for (const auto& word : next->lyrics.problems)
-        problems.add ("not phonemes: " + juce::String (word));
+        problems.add ("not phonemes: " + juce::String::fromUTF8 (word.c_str()));
 
     const auto syllables = (int) next->lyrics.syllables.size();
     const auto lineCount = (int) next->lyrics.lineStarts.size();
@@ -130,6 +175,8 @@ void TalkItSingerProcessor::setText (const juce::String& newText, TextMode mode)
                                   + juce::String (lineCount) + (lineCount == 1 ? " line." : " lines.");
     if (! problems.isEmpty())
         status += " " + problems.joinIntoString ("; ");
+    if (notes.isNotEmpty())
+        status += " " + notes;
 
     messageScore = next;
     {
@@ -314,7 +361,7 @@ void TalkItSingerProcessor::setStateInformation (const void* data, int sizeInByt
     parameters.replaceState (state);
     const auto mode = (int) state.getProperty ("textMode", 0);
     setText (state.getProperty ("text", "").toString(),
-             (TextMode) juce::jlimit (0, 2, mode));
+             (TextMode) juce::jlimit (0, textModeCount - 1, mode));
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

@@ -5,6 +5,7 @@
 //   singer-tests [OUT_DIR]   writes held-note WAVs to OUT_DIR when given
 
 #include "singer/Lyrics.h"
+#include "singer/RussianText.h"
 #include "singer/Phonemes.h"
 #include "singer/SyllableRenderer.h"
 #include "singer/Voice.h"
@@ -104,6 +105,48 @@ double centsOff (const std::vector<float>& x, int from, int to, double rate, dou
 {
     const double period = singer::measurePeriod (x.data(), from, to, rate / hz);
     return period > 0.0 ? 1200.0 * std::log2 ((rate / period) / hz) : 9999.0;
+}
+
+std::string shownLyrics (const singer::Lyrics& lyrics)
+{
+    std::string out;
+    for (size_t i = 0; i < lyrics.syllables.size(); ++i)
+        out += (i == 0 ? "" : lyrics.syllables[i].startsWord ? " " : "-") + lyrics.syllables[i].display;
+    return out;
+}
+
+void testRussianText()
+{
+    using singer::splitSpelling;
+    const auto join = [] (const std::vector<std::string>& parts) {
+        std::string out;
+        for (const auto& p : parts) out += (out.empty() ? "" : "-") + p;
+        return out;
+    };
+    checkEqual (join (splitSpelling ("к+арта", 2)), "ка\u0301р-та", "a sonorant before a consonant closes the syllable");
+    checkEqual (join (splitSpelling ("ч+айник", 2)), "ча\u0301й-ник", "й closes it too");
+    checkEqual (join (splitSpelling ("больш+ой", 2)), "боль-шо\u0301й", "ь stays with its consonant");
+    checkEqual (join (splitSpelling ("семь+я", 2)), "се-мья\u0301", "one consonant and ь start the next syllable");
+    checkEqual (join (splitSpelling ("+ёлочка", 3)), "ё-ло-чка", "ё shows its own stress");
+    checkEqual (join (splitSpelling ("д+ом", 1)), "дом", "one syllable, no accent");
+    check (splitSpelling ("д+ом", 2).empty(), "vowels that do not match the syllables give nothing");
+
+    const auto lyrics = singer::buildLyrics (
+        { { { "V", "в" }, { "LIHSUW5", "лес+у" }, { "RAXDIHLAA5S", "родил+ась" } },
+          { { "/HEH5LOW", "" }, { "S", "с" } } },
+        singer::SyllableRules::Russian);
+    checkEqual (shownLyrics (lyrics), "в ле-су\u0301 ро-ди-ла\u0301сь /heh-low с",
+                "letters by syllable; в joins the next word, с the word before");
+    check (lyrics.syllables[0].phonemes == "VLIH" && lyrics.syllables.back().phonemes == "LOWS",
+           "the joined words are sung with their neighbours");
+    check (lyrics.lineStarts == std::vector<int> { 0, 5 }, "two lines");
+
+    const auto read = singer::readRussian ({ "Мама мыла раму.", "", "21 января" });
+    check (read.problems.empty() && read.lines.size() == 3, "three lines read");
+    checkEqual (shownLyrics (singer::buildLyrics (read.lines, singer::SyllableRules::Russian)),
+                "ма\u0301-ма мы\u0301-ла ра\u0301-му два\u0301-дцать пе\u0301р-во-е ян-ва-ря\u0301",
+                "Russian text to syllables (a date alone is nominative)");
+    checkEqual (read.phonemeLines.at (0), "MAA5MAX MIH5LAX RAA5MUW.", "the whole line's phonemes, as rusay prints them");
 }
 
 void writeWav (const std::string& path, const std::vector<float>& samples, int rate)
@@ -242,6 +285,7 @@ int main (int argc, char* argv[])
     const char* outDir = argc > 1 ? argv[1] : nullptr;
     testPhonemes();
     testSyllables();
+    testRussianText();
     testHeldNotes (outDir);
     testShortNoteAndLegato();
     std::printf ("%d checks, %d failed\n", checks, failures);

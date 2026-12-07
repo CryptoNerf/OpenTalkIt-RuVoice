@@ -65,7 +65,7 @@ void LyricsView::layOut (int width)
             for (auto i = first; i < last; ++i)
             {
                 const auto& s = syllables[i];
-                const float w = juce::GlyphArrangement::getStringWidth (font, s.display) + 8.0f;
+                const float w = juce::GlyphArrangement::getStringWidth (font, juce::String::fromUTF8 (s.display.c_str())) + 8.0f;
                 if (s.startsWord && i != first)
                     x += 8.0f;
                 if (x + w > (float) width - margin && x > margin + labelWidth)
@@ -119,7 +119,7 @@ void LyricsView::paint (juce::Graphics& g)
         {
             g.setColour (juce::Colours::white.withAlpha (box.index < cursor ? 0.45f : 0.9f));
         }
-        g.drawText (s.display, box.area, juce::Justification::centred);
+        g.drawText (juce::String::fromUTF8 (s.display.c_str()), box.area, juce::Justification::centred);
         if (box.hyphenAfter)
         {
             g.setColour (juce::Colours::white.withAlpha (0.3f));
@@ -163,8 +163,13 @@ TalkItSingerEditor::TalkItSingerEditor (TalkItSingerProcessor& p)
     addAndMakeVisible (lyricsViewport);
 
     setUpLabel (modeLabel, "Text is", *this);
-    modeBox.addItemList ({ "English text", "Spanish text", "SoftVoice phonemes" }, 1);
-    modeBox.setSelectedItemIndex ((int) singer.getTextMode(), juce::dontSendNotification);
+    // Item id = TextMode + 1, so the list can be in any order.
+    using Mode = TalkItSingerProcessor::TextMode;
+    modeBox.addItem (juce::String::fromUTF8 ("Русский текст"), (int) Mode::Russian + 1);
+    modeBox.addItem ("English text", (int) Mode::English + 1);
+    modeBox.addItem ("Spanish text", (int) Mode::Spanish + 1);
+    modeBox.addItem ("SoftVoice phonemes", (int) Mode::Phonemes + 1);
+    modeBox.setSelectedId ((int) singer.getTextMode() + 1, juce::dontSendNotification);
     modeBox.onChange = [this] { applyText(); };
     addAndMakeVisible (modeBox);
 
@@ -198,9 +203,9 @@ TalkItSingerEditor::TalkItSingerEditor (TalkItSingerProcessor& p)
     helpLabel.setJustificationType (juce::Justification::topLeft);
     helpLabel.setFont (juce::FontOptions (12.0f));
     helpLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.5f));
-    helpLabel.setText ("Each note sings the lit syllable. Playback start or a loop goes back to the first. "
+    helpLabel.setText (juce::String::fromUTF8 ("Each note sings the lit syllable. Playback start or a loop goes back to the first. "
                        "Click a syllable to sing it next. MIDI notes 0-11 (C-2..B-2 in Ableton, C0..B0 in "
-                       "FL Studio) jump to lines 1-12.",
+                       "FL Studio) jump to lines 1-12. Russian: + before a vowel sets the stress (мук+а)."),
                        juce::dontSendNotification);
     addAndMakeVisible (helpLabel);
 
@@ -216,7 +221,7 @@ void TalkItSingerEditor::applyText()
 {
     textPending = false;
     singer.setText (textEditor.getText(),
-                    (TalkItSingerProcessor::TextMode) juce::jmax (0, modeBox.getSelectedItemIndex()));
+                    (TalkItSingerProcessor::TextMode) juce::jmax (0, modeBox.getSelectedId() - 1));
     statusLabel.setText (singer.getStatus(), juce::dontSendNotification);
 }
 

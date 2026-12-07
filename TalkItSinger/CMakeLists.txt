@@ -28,6 +28,7 @@ FetchContent_MakeAvailable(JUCE)
 enable_testing()
 
 add_subdirectory(engine)
+add_subdirectory(ruvoice)
 add_subdirectory(singer)
 add_subdirectory(plugin)
 add_subdirectory(tests)
