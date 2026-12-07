@@ -16,3 +16,7 @@ obj/
 
 # TalkIt Singer build tree (JUCE is fetched into it)
 /TalkItSinger/build/
+
+# Python bytecode
+__pycache__/
+*.pyc
